@@ -37,6 +37,7 @@ HostCard.-scoped:focus { border: heavy $accent; }
 HostCard.-problem { border: solid $rf-border-problem; }
 HostCard.-problem:focus { border: heavy $error; }
 HostCard.-stale { color: $rf-muted; }
+FleetCards .-drop-target { outline: heavy $accent; }
 FleetPanel {                /* roomy Fleet view: free GPUs by type + what changed (not a card: never focused) */
     border: solid $rf-rule;
     border-subtitle-align: right;

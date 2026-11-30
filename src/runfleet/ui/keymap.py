@@ -111,9 +111,12 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("pagedown",), "scroll_card(1)", "scroll the selected card's job list down (the mouse wheel scrolls any "
             "card or the panel whose list does not fit)", "nav", "pgdn/pgup", summary="scroll the card's list"),
         Key(("pageup",), "scroll_card(-1)", "scroll the selected card's job list up", "nav", in_help=False),
+        Key(("shift+left",), "reorder(-1)", "move the selected host one place earlier (or drag a block's title "
+            "onto another block to swap them)", "view", display="S-←"),
+        Key(("shift+right",), "reorder(1)", "move the selected host one place later", "view", display="S-→"),
         Key(("L",), "toggle_auto_layout", "Auto layout on/off: rows sized to what each card lists, 2 or 3 columns, "
             "whichever hides the fewest jobs", "view"),
-        Key(("equals_sign",), "reset_layout", "default layout: forget the sizes you dragged (drag a card's bottom "
+        Key(("equals_sign",), "reset_layout", "restore the default block order and sizes (drag a card's bottom "
             "or right border to resize rows and columns) and leave Auto", "view"),
     ),
     "jobs": (

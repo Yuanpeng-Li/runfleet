@@ -62,6 +62,29 @@ def test_full_width_panel_needs_ten_spare_rows() -> None:
     assert plan(120, full + 9, four).panel is None
     p = plan(120, full + 10, four)
     assert p.heights == (17, 17) and p.panel == fl.Panel(2, 8, below=True)
+    assert p.panel_cell() == (2, 0)
+
+
+def test_moved_panel_uses_its_own_grid_row_and_column() -> None:
+    p = plan(172, 60, DEMO, panel_at=1, widths=(80, 91), rows_custom={"2x5": (0.5, 0.3, 0.2)})
+    assert p.panel_cell() == (0, 1) and p.panel == fl.Panel(1, 28)
+    assert [p.host_slot(i) for i in range(5)] == [0, 2, 3, 4, 5]
+    assert p.heights == (28, 16, 10) and p.span_inner(1, 1) == 87
+    assert plan(172, 60, DEMO, panel_at=5) == plan(172, 60, DEMO)
+    compact = plan(172, 20, DEMO, panel_at=1)
+    assert compact.panel is None and compact.host_slot(1) == 1
+
+
+@pytest.mark.parametrize("target", range(len(DEMO)))
+def test_panel_swap_keeps_the_panel_when_host_lists_and_panel_fit(target: int) -> None:
+    height = view_h(35)
+    assert plan(120, height, DEMO).panel is not None
+    hosts = [*DEMO[:target], *DEMO[target + 1:], DEMO[target]]
+    moved = plan(120, height, hosts, panel_at=target)
+    assert moved.panel is not None and moved.panel.rows >= fl.PANEL_MIN
+    assert sum(moved.outer_heights()) == height
+    for i, shape in enumerate(hosts):
+        assert moved.heights[moved.host_slot(i) // moved.cols] >= shape.t1 + min(shape.cap, fl.LIST_MIN)
 
 
 def test_no_data_row_does_not_grow() -> None:
@@ -962,6 +985,27 @@ def test_packed_others_never_cut_the_more_count_after_a_wide_item() -> None:
 
 
 # ---------------------------------------------------------------- sizes: dragged borders, Auto
+def test_saved_block_order_handles_old_settings_and_changes_to_the_host_list() -> None:
+    blocks = ["alpha", "beta", "new", fl.PANEL_ID]
+    assert fl.block_order({}, blocks) == blocks
+    assert fl.block_order({"fleet_order": "invalid"}, blocks) == blocks
+    assert fl.block_order({"fleet_order": ["beta", "old", {}, "beta", "alpha", fl.PANEL_ID]}, blocks) == [
+        "beta", "alpha", "new", fl.PANEL_ID]
+    saved = {"fleet_order": ["beta", fl.PANEL_ID, "alpha"]}
+    assert fl.block_order(saved, blocks) == ["beta", fl.PANEL_ID, "alpha", "new"]
+    assert fl.block_order(saved, blocks[:-1]) == ["beta", "alpha", "new"]
+
+
+def test_swap_in_filtered_session_preserves_positions_of_other_saved_blocks() -> None:
+    panel = fl.PANEL_ID
+    saved = {"fleet_order": ["d", "b", "c", "a", panel]}
+    assert fl.swapped_block_order(saved, ["b", "c", panel], "b", "c") == ["d", "c", "b", "a", panel]
+    assert fl.swapped_block_order(saved, ["b", "new", panel], "b", "new") == ["d", "new", "c", "a", "b", panel]
+    saved = {"fleet_order": ["a", panel, "hidden"]}
+    assert fl.block_order(saved, ["a", "new", panel]) == ["a", panel, "new"]
+    assert fl.swapped_block_order(saved, ["a", panel, "new"], "new", panel) == ["a", "new", "hidden", panel]
+
+
 def test_split_keeps_the_total_and_the_minimums() -> None:
     assert fl.split(100, [0.3, 0.7], [5, 5]) == [30, 70]
     assert fl.split(10, [0.01, 0.99], [5, 5]) == [5, 5]
@@ -1043,6 +1087,13 @@ def test_auto_shares_evenly_when_everything_does_not_fit() -> None:
     p = fl.auto_plan(120, h, lambda i, inner: DEMO[i], [40, 40, 40, 40, 3], panel_demand=30)
     assert p is not None and sum(p.outer_heights()) == h
     assert max(p.heights) - min(p.heights) <= 1
+
+
+def test_auto_measures_hosts_and_panel_in_reordered_rows() -> None:
+    p = fl.auto_plan(150, 60, lambda i, inner: NO_DATA, [3, 23, 3, 3], panel_demand=8, panel_at=0)
+    assert p is not None and p.cols == 2 and p.panel_cell() == (0, 0)
+    # Panel shares the first row, host 1 moved to the second row and the last host occupies a row on its own.
+    assert p.heights == (28, 23, 3) and p.panel == fl.Panel(1, 28)
 
 
 def test_auto_prefers_wide_columns_and_sticks_to_its_choice() -> None:

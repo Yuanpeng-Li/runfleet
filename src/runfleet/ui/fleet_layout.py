@@ -63,11 +63,45 @@ MAX_GPU_LINES = 8                # = host_card.MAX_GPU_LINES
 OWNER_WIDE = 22                  # owner column of a workstation GPU line (wide cards)
 OWNER_NARROW = 6                 # owner tag (narrow cards)
 PANEL_TITLE = "fleet · free GPUs · what changed"
+PANEL_ID = "*"                   # distinct from every valid host name
 
 _FRESH = (ConnState.OK, ConnState.DEGRADED)
 _T = TypeVar("_T")
 Group = Literal["failed", "running", "pending", "others"]
 _GROUP_ORDER: dict[str, int] = {"failed": 0, "running": 1, "pending": 2, "others": 3}
+
+
+def _complete_order(ui_state: object, blocks: Sequence[str]) -> list[str]:
+    """Add newly seen blocks to the saved order, keeping a trailing fleet panel last."""
+    saved = ui_state.get("fleet_order") if isinstance(ui_state, Mapping) else None
+    if not isinstance(saved, list):
+        return list(blocks)
+    ordered = dict.fromkeys(block for block in saved if isinstance(block, str))
+    panel_last = next(reversed(ordered), None) == PANEL_ID
+    ordered.update(dict.fromkeys(blocks))
+    if panel_last:
+        del ordered[PANEL_ID]
+        ordered[PANEL_ID] = None
+    return list(ordered)
+
+
+def block_order(ui_state: object, blocks: Sequence[str]) -> list[str]:
+    """Apply the saved Fleet order to just the blocks in this session."""
+    active = set(blocks)
+    return [block for block in _complete_order(ui_state, blocks) if block in active]
+
+
+def swapped_block_order(ui_state: object, blocks: Sequence[str], source: str, target: str,
+                        configured_hosts: Sequence[str] = ()) -> list[str]:
+    """Apply an on-screen swap to the active slots of the full layout, preserving hidden hosts' positions."""
+    baseline = dict.fromkeys([*configured_hosts, *blocks])
+    full = _complete_order(ui_state, list(baseline))
+    visible = list(blocks)
+    i, j = visible.index(source), visible.index(target)
+    visible[i], visible[j] = visible[j], visible[i]
+    active = set(visible)
+    reordered = iter(visible)
+    return [next(reordered) if block in active else block for block in full]
 
 
 def columns_for(width: int) -> int:
@@ -199,6 +233,21 @@ class Plan:
     widths: tuple[int, ...] = ()             # cells per column, borders included (T1, dragged); () = equal columns
     sizing: Literal["default", "custom", "auto"] = "default"
     width: int = 0                           # the view width planned for
+    panel_at: int | None = None              # visible panel inserted before this host index
+
+    def host_slot(self, i: int) -> int:
+        """Grid cell occupied by host card i."""
+        return i + 1 if self.panel_at is not None and i >= self.panel_at else i
+
+    def panel_cell(self) -> tuple[int, int]:
+        """Grid row and first column occupied by the visible panel."""
+        if self.panel is None:
+            raise ValueError("the plan has no visible panel")
+        if self.panel_at is not None:
+            return divmod(self.panel_at, self.cols)
+        if self.panel.below:
+            return len(self.heights), 0
+        return len(self.heights) - 1, self.cols - self.panel.span
 
     def col_inner(self, col: int) -> int:
         """Text width inside a card of column ``col``."""
@@ -224,24 +273,36 @@ class Plan:
 
 
 def plan(width: int, height: int, shapes: Sequence[Shape], enabled: bool = True, *, cols: int | None = None,
-         widths: Sequence[int] | None = None, rows_custom: Mapping[str, Sequence[float]] | None = None) -> Plan:
+         widths: Sequence[int] | None = None, rows_custom: Mapping[str, Sequence[float]] | None = None,
+         panel_at: int | None = None) -> Plan:
     """Row heights for a view of ``width`` × ``height`` (see the module docstring). ``cols``: the column count (default
     :func:`columns_for`); ``widths``: dragged column widths (:func:`col_widths`; the shapes were measured at them);
     ``rows_custom``: dragged row heights by :func:`row_key` (fractions of the view height), used at T1 when one fits
-    this grid."""
+    this grid. A panel moved before a host occupies a single grid cell at ``panel_at``."""
     if width < CARDS_MIN_WIDTH:
         return Plan("table")
     cols = cols or columns_for(width)
     widths = tuple(widths) if widths and len(widths) == cols else ()
     inner = min(w - 4 for w in widths) if widths else inner_width(width, cols)
-    rows = [list(shapes[i:i + cols]) for i in range(0, len(shapes), cols)]
-    n_rows = len(rows)
-    base = [max(s.t0 for s in row) for row in rows]
+    ceilings = [s.t1 + s.cap for s in shapes]
+    if panel_at is not None and 0 <= panel_at < len(shapes):
+        # A moved panel is a regular grid cell. Reserve list rows only for cards that can use them.
+        floors = [max(s.t0, s.t1 + min(s.cap, LIST_MIN)) for s in shapes]
+        floors.insert(panel_at, PANEL_MIN)
+        ceilings.insert(panel_at, PANEL_CAP)
+        extra_per_row = 0
+    else:
+        panel_at = None
+        floors = [s.t0 for s in shapes]
+        extra_per_row = LIST_MIN
+    starts = range(0, len(floors), cols)
+    base = [max(floors[i:i + cols]) for i in starts]
+    n_rows = len(base)
     spare = height - sum(b + 2 for b in base)
-    if not (enabled and rows and height >= ROOMY_MIN_H and inner >= ROOMY_MIN_INNER and spare >= LIST_MIN * n_rows):
+    if not (enabled and n_rows and height >= ROOMY_MIN_H and inner >= ROOMY_MIN_INNER and spare >= extra_per_row * n_rows):
         return Plan("cards", 0, cols, inner_width(width, cols))
-    orphan = len(shapes) % cols != 0
-    cap = [max(s.t1 + s.cap for s in row) for row in rows]
+    orphan = panel_at is None and len(shapes) % cols != 0
+    cap = [max(ceilings[i:i + cols]) for i in starts]
     if orphan:
         cap[-1] = max(cap[-1], PANEL_CAP)
     h = base[:]
@@ -251,18 +312,22 @@ def plan(width: int, height: int, shapes: Sequence[Shape], enabled: bool = True,
                 h[r] += 1
                 spare -= 1
     panel = None
-    if orphan and h[-1] >= PANEL_MIN:
+    if panel_at is not None:
+        panel_row = panel_at // cols
+        h[panel_row] += spare
+        panel = Panel(1, h[panel_row])
+    elif orphan and h[-1] >= PANEL_MIN:
         h[-1] += spare
         panel = Panel(cols - len(shapes) % cols, h[-1])
     elif not orphan and spare >= PANEL_ROW_MIN + 2:
         panel = Panel(cols, spare - 2, below=True)
-    out = Plan("cards", 1, cols, inner, inner >= WIDE_INNER, tuple(h), panel, widths, width=width)
+    out = Plan("cards", 1, cols, inner, inner >= WIDE_INNER, tuple(h), panel, widths, width=width, panel_at=panel_at)
     fracs = (rows_custom or {}).get(row_key(cols, len(shapes)))
     if fracs is not None and len(fracs) == n_rows:            # dragged without a panel row under the grid
         if panel is not None and panel.below:
             out = replace(out, panel=None)
         return with_rows(out, height, fracs)
-    if fracs is not None and len(fracs) == n_rows + 1 and not orphan:   # with one (Auto may add it)
+    if fracs is not None and len(fracs) == n_rows + 1 and not orphan and panel_at is None:  # with a panel below
         if panel is None:
             out = replace(out, panel=Panel(cols, PANEL_ROW_MIN, below=True))
         return with_rows(out, height, fracs)
@@ -390,7 +455,7 @@ def _with_outer(p: Plan, outer: Sequence[int], sizing: Literal["default", "custo
     heights = tuple(h - 2 for h in outer[:n])
     panel = p.panel
     if panel is not None:
-        panel = replace(panel, rows=outer[n] - 2) if panel.below else replace(panel, rows=heights[-1])
+        panel = replace(panel, rows=outer[p.panel_cell()[0]] - 2)
     return replace(p, heights=heights, panel=panel, sizing=sizing)
 
 
@@ -461,7 +526,8 @@ def _fill(avail: int, lo: Sequence[int], hi: Sequence[int], sink: int | None) ->
 
 
 def auto_plan(width: int, height: int, shape_at: Callable[[int, int], Shape], demands: Sequence[int],
-              panel_demand: int, enabled: bool = True, keep: int | None = None) -> Plan | None:
+              panel_demand: int, enabled: bool = True, keep: int | None = None, *,
+              panel_at: int | None = None) -> Plan | None:
     """Auto (``L``): rows sized to what each card has to show and the column count (2 or 3) that hides the fewest
     lines. ``shape_at(i, inner)``: card ``i``'s shape at a card width; ``demands[i]``: the content lines it needs to show
     everything (summary + every listed job); ``panel_demand``: the fleet panel's. Each candidate starts from the
@@ -479,23 +545,25 @@ def auto_plan(width: int, height: int, shape_at: Callable[[int, int], Shape], de
         if inner < ROOMY_MIN_INNER:
             continue
         shapes = [shape_at(i, inner) for i in range(n)]
-        base = plan(width, height, shapes, enabled, cols=cols)
+        base = plan(width, height, shapes, enabled, cols=cols, panel_at=panel_at)
         if base.tier < 1:
             continue
-        rows = [list(range(i, min(i + cols, n))) for i in range(0, n, cols)]
-        orphan = base.panel is not None and not base.panel.below
+        rows: list[list[int]] = [[] for _ in base.heights]
+        for i in range(n):
+            rows[base.host_slot(i) // cols].append(i)
+        shared_row = base.panel_cell()[0] if base.panel is not None and not base.panel.below else None
         p_need = max(PANEL_MIN, min(PANEL_CAP, panel_demand))
         lo: list[int] = []
         hi: list[int] = []
         for r, idx in enumerate(rows):
             need = max(max(demands[i], shapes[i].t0 if not shapes[i].cap else 0) for i in idx)
             floor = max(shapes[i].t1 + LIST_MIN if shapes[i].cap else shapes[i].t0 for i in idx)
-            if orphan and r == len(rows) - 1:
+            if r == shared_row:
                 need, floor = max(need, p_need), max(floor, PANEL_MIN)
             lo.append(max(MIN_ROW, min(need, floor)))
             hi.append(max(lo[-1], need))
         avail = height - 2 * len(rows)
-        sink: int | None = len(rows) - 1 if orphan else None
+        sink = shared_row
         if base.panel is None and avail - sum(hi) >= PANEL_ROW_MIN + 2:    # the cards leave room: a panel row
             base = replace(base, panel=Panel(cols, PANEL_ROW_MIN, below=True))
         if base.panel is not None and base.panel.below:

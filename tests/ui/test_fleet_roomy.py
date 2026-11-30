@@ -13,7 +13,7 @@ from runfleet.models import JobKey
 from runfleet.ui import fleet_layout
 from runfleet.ui.app import RunFleetApp
 from runfleet.ui.widgets.fleet_panel import FleetPanel
-from runfleet.ui.widgets.fleet_view import FleetView
+from runfleet.ui.widgets.fleet_view import FleetTable, FleetView
 from runfleet.ui.widgets.host_card import HostCard
 from tests.ui.fakes import T0, FakeService
 
@@ -448,6 +448,73 @@ async def _drag(pilot: Any, widget: Any, start: tuple[int, int], end: tuple[int,
     await pilot._post_mouse_events([events.MouseMove], widget, offset=end, button=1)    # the button held
     await pilot.mouse_up(widget, offset=end)
     await pilot.pause(0.2)
+
+
+async def test_swap_panel_and_host_by_title_then_restore_saved_order(monkeypatch: Any, tmp_path: Any) -> None:
+    from textual import events
+
+    monkeypatch.setattr("runfleet.ui.app.ui_state_path", lambda: tmp_path / "ui.json")
+    app = _app()
+    async with app.run_test(size=(172, 62)) as pilot:
+        await pilot.pause()
+        view = app.screen.query_one(FleetView)
+        names = app.host_names()
+        panel = view.query_one(FleetPanel)
+        first = _card(app, names[0])
+        await pilot.mouse_down(panel, offset=(5, 0))
+        await pilot._post_mouse_events([events.MouseMove], first, offset=(5, 4), button=1)
+        assert first.has_class("-drop-target")
+        await pilot.mouse_up(first, offset=(5, 4))
+        await pilot.pause()
+        assert app.ui_state["fleet_order"] == ["*", *names[1:], names[0]]
+        assert view.plan is not None and view.plan.panel_cell() == (0, 0)
+        assert panel.region.y == _card(app, names[1]).region.y and panel.region.x < first.region.x
+        assert app.host_names() == names and _card(app, names[0]) is first and first.index == 1
+
+    reopened = _app()
+    async with reopened.run_test(size=(172, 62)) as pilot:
+        await pilot.pause()
+        view = reopened.screen.query_one(FleetView)
+        assert view.query_one("#fleet-grid").children[0] is view.query_one(FleetPanel)
+        await pilot.press("equals_sign")
+        await pilot.pause()
+        assert reopened.ui_state["fleet_order"] == []
+        assert view.query_one("#fleet-grid").children[-1] is view.query_one(FleetPanel)
+
+
+async def test_keyboard_swaps_hosts_in_cards_and_table() -> None:
+    app = _app(persist_state=False)
+    async with app.run_test(size=(172, 62)) as pilot:
+        view = app.screen.query_one(FleetView)
+        first, second, *_ = app.host_names()
+        await pilot.press("shift+right")
+        await pilot.pause()
+        assert [c.host for c in view.query(HostCard)][:2] == [second, first]
+        assert view.selected == first and app.screen.focused is _card(app, first)
+        await pilot.press("left")
+        assert view.selected == second
+        await pilot.resize_terminal(80, 40)
+        await pilot.pause()
+        table = view.query_one(FleetTable)
+        assert table.cursor_key == second and table.get_row_index(first) == 1
+        await pilot.press("shift+right")
+        await pilot.pause()
+        assert table.cursor_key == view.selected == second and table.get_row_index(second) == 1
+        assert str(table.get_cell(second, "num")) == "2"
+
+
+async def test_first_swap_in_cli_subset_preserves_hidden_host_positions() -> None:
+    app = _app(persist_state=False)
+    # Simulate CLI arguments in a different order from the five hosts on disk.
+    hosts = app.store.hosts
+    subset = {name: hosts[name] for name in ("lynx", "vega", "lyra")}
+    hosts.clear()
+    hosts.update(subset)
+    async with app.run_test(size=(172, 62)) as pilot:
+        await pilot.press("shift+right")
+        await pilot.pause()
+        assert [card.host for card in app.screen.query(HostCard)] == ["vega", "lynx", "lyra"]
+        assert app.ui_state["fleet_order"] == ["k2", "vega", "lynx", "labstation", "lyra", "*"]
 
 
 async def test_drag_a_border_resizes_rows_and_columns_and_is_kept(tmp_path: Any) -> None:

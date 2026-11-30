@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
+### Added
+
+- Drag a host card or the fleet panel by its top border onto another block to swap them.
+  With a host selected, `Shift+Left` and `Shift+Right` move it one place, including in the narrow host table.
+  RunFleet remembers your layout across restarts. Host number shortcuts keep their configured assignments.
+  Press `=` to restore the default order and sizes.
+
 ## [0.9.7] - 2026-11-29
 
 ### Fixed
@@ -699,7 +708,8 @@ First public release.
   opt-in with `--yes`); `scripts/gen_docs.py`; `scripts/screenshots.py`.
 - CI: lint, types and tests on Python 3.11 and 3.13, plus a packaging job that runs the demo from the built wheel.
 
-[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...HEAD
+[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.4...v0.9.5

@@ -4426,6 +4426,9 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
     nothing. `row_keys` / `lines` stay the full lists, a click maps its screen row through `shown_lines()`. The
     bottom border says `↑a ↓b`. Scrolled, a refresh keeps the first keyed row on screen where it was (same key and
     text: one job can have several activity rows). The panel holds at most 200 activity rows.
+  - *Block order*. Drag a block's title to swap it with another block, or press Shift+Left/Right on a host.
+    The Fleet view stores host names and the fleet panel (`*`) in `ui.json` under `fleet_order`. Host numbers
+    follow configuration order. The narrow table displays the host portion of the same ordering.
   - *Sizes* (ui.json `fleet_sizing` = `default` | `auto`, `fleet_sizes` = `{ncols, cols: {"<n>": fractions},
     rows: {"<cols>x<cards>": fractions of the view height, one per card row (+ one for a panel row under a full
     grid)}}`, `fleet_layout.Sizing`; T1 only). A press on a card's
