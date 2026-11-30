@@ -194,6 +194,51 @@ async def test_damaged_rows_are_dropped_one_by_one(demo: Demo) -> None:
     assert k2 is not None and k2.state is None and k2.snapshot is not None               # unknown state word
 
 
+@pytest.mark.parametrize("has_nodes", [True, False])
+def test_cached_free_gpus_use_recorded_nodes_when_available(tmp_path: Path, has_nodes: bool) -> None:
+    from runfleet.backends.slurm.parse_sinfo import parse_sinfo
+    from runfleet.models import PartitionSummary
+
+    row = "n1|lab|mixed-|1/1/0/2|100|100|42|gpu:a30:2|gpu:a30:0|none|"
+    nodes = tuple(parse_sinfo(row + "\n" + row.replace("|lab|", "|gpu|"), sep="|").items)
+    parts = tuple(PartitionSummary(name, 1, 2, 2, 2, {"a30": (2, 2)}, {"mixed": 1}) for name in ("lab", "gpu"))
+    path = tmp_path / "cache.sqlite"
+    cache = Cache(path)
+    cache.put_snapshot("k2", HostSnapshot("k2", T0, None, {}, (), (), nodes if has_nodes else (), parts, None))
+    assert cache.flush_sync()
+    restored = cache.load_snapshots()["k2"]
+    cache.close_sync()
+
+    cfg = FleetConfig(hosts=(HostConfig("k2", "k2"),))
+    agent = source.load_view(cfg, None, cache_path=path, now=T0, lock_base=None).hosts[0].snapshot
+    assert agent == restored
+    free = 0 if has_nodes else 2
+    assert restored.partitions == tuple(dataclasses.replace(p, gpus_free=free, gpus_free_planned=free,
+                                                           gpu_types={"a30": (free, 2)}) for p in parts)
+
+
+def test_cached_recount_preserves_partitions_with_missing_partial_or_stale_nodes() -> None:
+    from runfleet.backends.slurm.parse_sinfo import parse_sinfo
+    from runfleet.core.cache import decode_snapshot
+    from runfleet.models import PartitionSummary, to_json
+
+    row = "n1|lab|mixed-|1/1/0/2|100|100|42|gpu:a30:2|gpu:a30:0|none|"
+    (node,) = parse_sinfo(row, sep="|").items
+    node = dataclasses.replace(node, partitions=("lab", "partial", "stale", "retyped"))
+    lab = PartitionSummary("lab", 1, 2, 2, 2, {"a30": (2, 2)}, {"mixed": 1})
+    missing = dataclasses.replace(lab, name="missing")
+    partial = dataclasses.replace(lab, name="partial", nodes=2, states={"mixed": 2})
+    stale = dataclasses.replace(lab, name="stale", gpus_free=1, gpus_free_planned=1, gpu_types={"a30": (1, 2)})
+    retyped = dataclasses.replace(lab, name="retyped", gpu_types={"h100": (2, 2)})
+    snap = HostSnapshot("k2", T0, None, {}, (), (), (node,), (missing, lab, partial, stale, retyped), None)
+
+    corrected_lab = dataclasses.replace(lab, gpus_free=0, gpus_free_planned=0, gpu_types={"a30": (0, 2)})
+    stored = to_json(snap)
+    stored["nodes"][0].pop("mem_spec_limit_mib", None)     # cache written before system reservations were collected
+    restored = decode_snapshot(json.dumps(stored))
+    assert restored.partitions == (missing, corrected_lab, partial, stale, retyped)
+
+
 def test_older_cache_without_health_or_ended_tasks(tmp_path: Path) -> None:
     """A cache written by RunFleet 0.5/0.7: snapshots + host_status (+ none of the newer tables)."""
     clock = ManualClock(T0 - timedelta(hours=1))

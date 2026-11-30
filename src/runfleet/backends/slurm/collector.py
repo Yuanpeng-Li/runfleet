@@ -186,6 +186,7 @@ class SlurmCollector(SchedulerCollector):
             Section("slurm.config", cmds.CONFIG_CMD, timeout=10, requires=("scontrol",)),
             Section("slurm.assoc", cmds.ASSOC_CMD, timeout=15, requires=("sacctmgr",)),
             Section("slurm.parts", cmds.PARTS_CMD, timeout=15, requires=("scontrol",)),
+            Section("slurm.memspec", cmds.MEMSPEC_CMD, timeout=15, requires=("scontrol",), advisory=True),
             Section("slurm.qos", cmds.QOS_CMD, timeout=15, requires=("sacctmgr",), max_stdout=cmds.QOS_MAX_STDOUT),
             Section("slurm.sacctfmt", cmds.SACCTFMT_CMD, timeout=10, requires=("sacct",)),
             Section("slurm.gputres", cmds.GPUTRES_CMD, timeout=30, requires=("sacct",)),
@@ -709,7 +710,7 @@ class SlurmCollector(SchedulerCollector):
             self._maybe_fallback("sinfo", r)
         if not usable(r):
             return None, None
-        pr = parse_sinfo(r.stdout, sep=self._sep["sinfo"])
+        pr = parse_sinfo(r.stdout, sep=self._sep["sinfo"], mem_spec_limits=ctx.caps.node_mem_spec_limits)
         if pr.mostly_bad:
             errors.append(parse_error(r.name, pr, now, "sinfo"))
             return None, None
@@ -1714,6 +1715,14 @@ def parse_capabilities(results: Mapping[str, SectionResult]) -> dict[str, object
             if len(parts) >= 4 and parts[0]:
                 assoc.append((parts[0], parts[1], parts[2], parts[3]))
         out["associations"] = tuple(assoc)
+    r = results.get("slurm.memspec")
+    if r is not None and r.ok:
+        limits: dict[str, int] = {}
+        for line in r.stdout.splitlines():
+            name, _, value = line.partition(" ")
+            if name and value.isascii() and value.isdigit():
+                limits[name] = int(value)
+        out["node_mem_spec_limits"] = limits
     r = results.get("slurm.parts")
     if r is not None and usable(r):
         assoc_now, cluster = out.get("associations"), out.get("cluster_name")

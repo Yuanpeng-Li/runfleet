@@ -31,7 +31,7 @@ _TZ = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 # Capabilities fields a collector may set through ingest_capabilities (anything else is ignored with a warning).
 _CAP_FIELDS = frozenset({"slurm_version", "cluster_name", "slurm_config", "acct_gather_freq_s", "gpu_tres",
                          "sacct_fields", "associations", "gpu_partitions", "driver_version",
-                         "qos_usage_factor", "partition_charges"})        # Account: charging rules (§5.2.11)
+                         "qos_usage_factor", "partition_charges", "node_mem_spec_limits"})
 
 
 def detect_sections(host: HostConfig, collectors: Mapping[str, type[Collector]]) -> list[Section]:
@@ -115,7 +115,7 @@ def _check_types(caps: Capabilities) -> None:
         "slurm_version": (str, type(None)), "cluster_name": (str, type(None)), "slurm_config": (Mapping,),
         "acct_gather_freq_s": (int, type(None)), "gpu_tres": (bool, type(None)), "sacct_fields": (frozenset,),
         "associations": (tuple,), "gpu_partitions": (tuple,), "driver_version": (str, type(None)),
-        "qos_usage_factor": (Mapping,), "partition_charges": (tuple,),
+        "qos_usage_factor": (Mapping,), "partition_charges": (tuple,), "node_mem_spec_limits": (Mapping, type(None)),
     }
     for name, types in expected.items():
         if not isinstance(getattr(caps, name), types):

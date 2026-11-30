@@ -18,6 +18,7 @@ from runfleet.models import Job, Node, NodeJob, PartitionSummary, StateGroup
 from runfleet.ui import render, theme
 from runfleet.ui.widgets.job_table import ClickTable, fit_columns
 from runfleet.util import humanize
+from runfleet.util.slurmfmt import node_free
 
 NODE_MAX = 20
 _STATE_ABBR = {"allocated": "alloc", "completing": "compl", "draining": "drain"}
@@ -48,6 +49,10 @@ def gpu_totals(node: Node) -> tuple[int, int, str]:
     else:
         label = humanize.gpu_label(types[0]) if types else humanize.NONE    # "3090", like every other view
     return used, total, label
+
+
+def _free_gpu_count(node: Node) -> int:
+    return sum(free for _type, free, _total, _planned in node_free(node))
 
 
 def states_text(states: Mapping[str, int]) -> str:
@@ -105,8 +110,8 @@ OCC_MAX_ROWS = 8
 
 def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool = False,
                    max_rows: int = OCC_MAX_ROWS) -> tuple[list[Text], str]:
-    """The jobs on one node (every user, §5.2.9): column header + one row per job, own jobs first, then the job that
-    ends soonest (its GPUs free up first). Returns (lines, panel subtitle)."""
+    """The jobs on one node (every user, §5.2.9), own jobs first and then by time left.
+    The panel subtitle shows current availability or the earliest time limit among GPU jobs."""
     if node is None:
         return [Text("no node selected", style=theme.dim())], ""
     seen = node.jobs_seen(now)
@@ -151,13 +156,14 @@ def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool
         lines.append(Text("this cluster hides other users' jobs (PrivateData=jobs): only yours are listed",
                           style=theme.dim()))
     used, total, _label = gpu_totals(node)
-    if total and used < total:
-        sub = f"{total - used} GPU{'s' if total - used > 1 else ''} free now"
+    if used < total:
+        free = _free_gpu_count(node)
+        sub = f"{free} GPU{'s' if free != 1 else ''} free now"
     elif total:
         holders = [j for j in jobs if j.gpus != 0]           # GPUs held, or a split not known (None)
         ends = [left_of(j) for j in holders if j.left_s is not None]
-        sub = (f"next GPU frees in ≤ {humanize.span(max(0.0, min(ends)))}" if ends
-               else "no time limit on its jobs" if holders else "")
+        sub = (f"next GPU job time limit in {humanize.span(max(0.0, min(ends)))}" if ends
+               else "no GPU job time limit available" if holders else "")
     else:
         sub = ""
     if shift >= 90:
@@ -261,9 +267,9 @@ class NodeTable(ClickTable):
                     by_node.setdefault(n, []).append(j)
         rows = []
         for node in sorted(nodes, key=lambda n: n.name):
-            used, total, label = gpu_totals(node)
-            if free_only and not (node.usable and total - used > 0):
+            if free_only and not _free_gpu_count(node):
                 continue
+            used, total, label = gpu_totals(node)
             rows.append((node, used, total, label))
         keep = self.cursor_key
         self.clear()

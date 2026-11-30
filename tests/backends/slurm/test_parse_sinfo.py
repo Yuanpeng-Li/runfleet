@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -77,6 +78,33 @@ def test_unit_separator() -> None:
     assert nodes("k2", SEP).keys() == nodes("k2").keys()
 
 
+@pytest.mark.parametrize(("cpus", "memory", "allocated", "expected"), [
+    ("4/0/0/4", "100", "0", 0),
+    ("0/4/0/4", "100", "100", 0),
+    ("0/4/0/4", "100", "101", 0),
+    ("3/1/0/4", "100", "99", 2),
+    ("N/A", "100", "N/A", 2),
+    ("0/4/0/4", "N/A", "100", 2),
+    ("N/A", "100", "100", 0),
+])
+def test_free_gpus_consider_schedulable_cpu_and_memory(cpus: str, memory: str, allocated: str, expected: int) -> None:
+    row = f"n1|p|mixed-|{cpus}|{memory}|{allocated}|0|gpu:x:3|gpu:x:1|none|"
+    (part,) = summarize(parse_sinfo(row, sep="|").items)
+    assert part.gpu_types == {"x": (expected, 3)}
+    assert (part.gpus_free, part.gpus_free_planned, part.gpus_total) == (expected, expected, 3)
+
+
+@pytest.mark.parametrize(("allocated", "reserved", "expected"), [
+    (60_000, 4_000, 0), (59_999, 4_000, 2), (60_000, 0, 2), (60_000, None, 2),
+])
+def test_free_gpus_exclude_system_reserved_memory(allocated: int, reserved: int | None, expected: int) -> None:
+    row = f"n1|p|mixed-|1/1/0/2|64000|{allocated}|42|gpu:a30:2|gpu:a30:0|none|"
+    (node,) = parse_sinfo(row, sep="|").items
+    (part,) = summarize([replace(node, mem_spec_limit_mib=reserved)])
+    assert part.gpu_types == {"a30": (expected, 2)}
+    assert part.gpus_free == part.gpus_free_planned == expected
+
+
 @pytest.mark.parametrize("host", ["k2", "vega", "lyra"])
 def test_sinfo_parts_agrees_with_nodes(host: str) -> None:
     """`sinfo -o '%P|%a|%l|%D|%T|%G|%N'` groups nodes by (partition, state, gres): same counts as the -N rows."""
@@ -133,9 +161,8 @@ def test_down_and_drain_flags_not_usable() -> None:
     assert part.gpus_free == 0 and part.gpus_total == 6
 
 
-def test_m3_k2_free_gpus_exclude_cpu_full_nodes_and_mig_is_labelled() -> None:
-    """M3 F10/F11 (real k2 sinfo, 2026-09-07): 4 of the 25 'free' GPUs sat on `allocated` nodes (no idle CPU, not
-    schedulable); MIG slices were labelled like the parent GPU ('A100-80G 7/7' for seven 1g.10gb slices)."""
+def test_m3_k2_free_gpus_exclude_full_nodes_and_mig_is_labelled() -> None:
+    """The k2 sample has 25 unallocated GPUs and MIG slices. Four lack idle CPUs and two lack schedulable RAM."""
     from runfleet.backends.slurm.commands import SEP
     from runfleet.backends.slurm.parse_sinfo import summarize
     from runfleet.util.humanize import gpu_label
@@ -143,7 +170,10 @@ def test_m3_k2_free_gpus_exclude_cpu_full_nodes_and_mig_is_labelled() -> None:
     pr = parse_sinfo(sample("k2", "sinfo_nodes_m3"), sep=SEP)
     assert not pr.bad_lines
     gpu = {p.name: p for p in summarize(pr.items)}["gpu-pooling"]
-    assert gpu.gpus_total == 138 and gpu.gpus_free == 21
+    assert gpu.gpus_total == 138 and gpu.gpus_free == 19
+    n = next(n for n in pr.items if n.name == "n-36-02")
+    assert n.cpus_idle == 116 and n.mem_total_mib == n.mem_alloc_mib == 512000
+    assert n.gres[1].type == "nvidia_a30_2g.12gb" and n.gres[1].total - n.gres[1].used == 2
     blocked = [n.name for n in pr.items if n.state == "allocated" and any(g.name == "gpu" and g.total > g.used
                                                                              for g in n.gres)]
     assert set(blocked) >= {"n-33-04", "n-33-05", "n-36-01", "n-36-03"}

@@ -28,7 +28,8 @@ from typing import Any, Literal
 from runfleet.agent.data import (REFRESH_FLOOR, STALE_AFTER, FleetView, HostHealth, HostView, Problem,
                                  ProblemCode, Source, dest_hash)
 from runfleet.config import FleetConfig, HostConfig
-from runfleet.core.cache import ENDED_TASKS_RETENTION, Cache, health_from_json, health_json, upsert_account_report
+from runfleet.core.cache import (ENDED_TASKS_RETENTION, Cache, decode_snapshot, health_from_json, health_json,
+                                 upsert_account_report)
 from runfleet.core.clock import Clock
 from runfleet.core.logs import LogFiles, LogRead, find_window
 from runfleet.core.service import (FleetService, TransportFactory, claim_instance_lock, instance_lock_file,
@@ -175,7 +176,7 @@ def _ts(value: float) -> datetime | None:
 
 def _snapshot(text: str) -> HostSnapshot | None:
     try:
-        return from_json(HostSnapshot, json.loads(text))
+        return decode_snapshot(text)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as e:   # drift
         log.info("agent: dropping unreadable snapshot (%s)", e)
         return None

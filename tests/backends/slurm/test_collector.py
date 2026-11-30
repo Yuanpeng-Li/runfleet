@@ -449,6 +449,33 @@ def test_sinfo_partitions_nodes_and_type_from_sinfo() -> None:
     assert SlurmCollector(cfg.host).partitions(dataclasses.replace(cfg, caps=paid.caps)) == ["lab"]   # config wins
 
 
+@pytest.mark.posix
+def test_detected_memory_reservations_reach_sinfo_nodes() -> None:
+    c, cx, _ = started()
+    sec = next(s for s in c.capability_sections(cx.host) if s.name == "slurm.memspec")
+    # Use real scontrol formatting, with a configured limit on just one of two nodes.
+    plain = sample("k2", "scontrol_show_node")
+    reserved = plain.replace(" State=", " MemSpecLimit=4000 State=")
+    raw = reserved.rstrip() + "\n" + plain.replace("NodeName=n-31-01", "NodeName=n-31-02")
+
+    def probe(rc: int) -> SectionResult:
+        command = f"scontrol() {{ cat; return {rc}; }}\n" + sec.cmd
+        p = subprocess.run(["sh", "-c", command], input=raw, capture_output=True, text=True, check=False)
+        return result(sec.name, p.stdout, p.returncode, p.stderr)
+
+    failed = probe(1)
+    assert not failed.ok and "node_mem_spec_limits" not in c.ingest_capabilities({sec.name: failed})
+    success = probe(0)
+    assert success.ok and success.stdout.splitlines() == ["n-31-01 4000"]
+    cap_fields = c.ingest_capabilities({sec.name: success})
+    cx = dataclasses.replace(cx, caps=dataclasses.replace(cx.caps, **cap_fields))
+    rows = "n-31-01|gpu-pooling|mixed|4/4/0/8|64000|60000|8000|gpu:a30:2|gpu:a30:0|none|"
+    rows += "\n" + rows.replace("n-31-01", "n-31-02")
+    out = tick(c, cx, result("slurm.sinfo", to_sep(rows, SEP)))
+    assert out.nodes and [n.mem_spec_limit_mib for n in out.nodes] == [4000, 0]
+    assert out.partitions and out.partitions[0].gpu_types == {"a30": (2, 4)}
+
+
 def test_new_running_jobs_request_usage_followup() -> None:
     c, cx, first = started()
     assert "slurm.usage" in first.followups               # running jobs just became known: sstat next tick

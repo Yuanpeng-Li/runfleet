@@ -246,6 +246,14 @@ def acct_chunks(days: int) -> list[tuple[int, int]]:
 
 # ---------------------------------------------------------------- detect (capability) commands (§5.1)
 VERSION_CMD = "sinfo --version"
+# Slurm omits MemSpecLimit on nodes without a system reservation. Filter the verbose node records on the host.
+# The completion marker preserves scontrol failure through the POSIX pipeline, including a failure after some rows.
+MEMSPEC_CMD = (
+    "{ scontrol -o show nodes && echo complete; } | "
+    "awk '$0 == \"complete\" {ok=1} /^NodeName=/ {for (i=2; i<=NF; i++) {"
+    "if ($i ~ /^(State|Comment|Reason)=/) break; "
+    "if ($i ~ /^MemSpecLimit=[0-9]+$/) {print substr($1,10), substr($i,14); break}}} END {exit !ok}'"
+)
 # + the priority settings of §5.2.10 (PriorityType, every PriorityWeight*, flags, decay, max age, usage reset)
 CONFIG_CMD = ("scontrol show config | grep -E '^(ClusterName|AccountingStorageType|JobAcctGatherType|"
               "JobAcctGatherFrequency|PreemptMode|PrologFlags|LaunchParameters|MinJobAge|PrivateData|"

@@ -68,9 +68,9 @@ class SectionStatus:
     last_ok: datetime | None
     error: HostError | None = None
 
-DETECT_REV = 4      # bump when detection learns something new: cached capabilities of an older revision are re-detected
+DETECT_REV = 5      # bump when detection learns something new: cached capabilities of an older revision are re-detected
                     # (2: priority settings, §5.2.10; 3: Account — QOS UsageFactor and partition charges, §5.2.11;
-                    # 4: each partition's PreemptMode, §5.2.12)
+                    # 4: each partition's PreemptMode, §5.2.12; 5: per-node MemSpecLimit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +111,7 @@ class Capabilities:
     qos_usage_factor: Mapping[str, float] = field(default_factory=dict)   # Account (§5.2.11): QOS name -> UsageFactor
                                              # (`slurm.qos`); {} = not known (job cost shows the factor as `×1?`)
     partition_charges: tuple[PartitionCharge, ...] = ()   # Account: every partition line of `slurm.parts`
+    node_mem_spec_limits: Mapping[str, int] | None = None  # nonzero Slurm system reservations in MiB; None = unread
 
 @dataclass(frozen=True, slots=True)
 class HostMetrics:
@@ -400,7 +401,7 @@ class Node:
     flags: frozenset[str]        # "*" not responding, "~" powered off, "#" powering up, "!" pending power down,
                                  # "%" powering down, "$" maintenance, "@" pending reboot, "^" rebooting,
                                  # "-" planned by backfill (still usable), "+" multiple states
-    usable: bool                 # contributes free GPUs (rule §5.2.3)
+    usable: bool                 # eligible by node state and flags (§5.2.3)
     cpus_alloc: int | None
     cpus_idle: int | None
     cpus_other: int | None
@@ -412,6 +413,7 @@ class Node:
     reason: str | None
     jobs: tuple[NodeJob, ...] | None = None   # running jobs of every user (§5.2.9); None = not sampled lately
     jobs_at: datetime | None = None           # when `jobs` was sampled
+    mem_spec_limit_mib: int | None = None     # Slurm MemSpecLimit from the last configuration reading
 
     def jobs_seen(self, now: datetime) -> tuple[NodeJob, ...] | None:
         """`jobs` while the reading is fresh (NODE_JOBS_TTL), else None: an old reading is never shown."""
@@ -449,7 +451,7 @@ class PartitionSummary:
     name: str
     nodes: int
     gpus_total: int
-    gpus_free: int               # sum over usable nodes of (total - used)
+    gpus_free: int               # unallocated GPUs on usable nodes with no known CPU or RAM exhaustion
     gpus_free_planned: int       # part of gpus_free on nodes that are planned for a pending job ("-" / planned)
     gpu_types: Mapping[str, tuple[int, int]]   # type -> (free, total)
     states: Mapping[str, int]    # base state -> node count

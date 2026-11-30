@@ -8,17 +8,19 @@ merged by node name. Usability and the "planned" bookkeeping follow §5.2.3.
 from __future__ import annotations
 
 import dataclasses
-from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from runfleet.backends.common import ParseResult
 from runfleet.backends.slurm.commands import SEP, SINFO_FIELDS
 from runfleet.backends.slurm.parse_squeue import split_row
-from runfleet.models import GresCount, Node, PartitionSummary
+from runfleet.models import GresCount, Node
 from runfleet.util.slurmfmt import is_planned as is_planned
-from runfleet.util.slurmfmt import node_free, nullish, parse_int, split_outside, split_state
+from runfleet.util.slurmfmt import nullish, parse_int, split_outside, split_state
 from runfleet.util.slurmfmt import split_rows
+from runfleet.util.slurmfmt import summarize_partitions
+
+summarize = summarize_partitions
 
 USABLE_STATES = frozenset({"idle", "mixed", "allocated", "completing", "planned"})
 UNUSABLE_FLAGS = frozenset("*~#!%$@^")
@@ -82,7 +84,8 @@ def is_usable(base: str, flags: Iterable[str]) -> bool:
     return base in USABLE_STATES and not (set(flags) & UNUSABLE_FLAGS)
 
 
-def parse_sinfo(text: str, *, sep: str = SEP, fields: Sequence[str] = SINFO_FIELDS) -> ParseResult[Node]:
+def parse_sinfo(text: str, *, sep: str = SEP, fields: Sequence[str] = SINFO_FIELDS,
+                mem_spec_limits: Mapping[str, int] | None = None) -> ParseResult[Node]:
     """Rows → Nodes merged by name (partitions accumulate, first row's numbers win)."""
     pr: ParseResult[Node] = ParseResult()
     by_name: dict[str, Node] = {}
@@ -118,6 +121,7 @@ def parse_sinfo(text: str, *, sep: str = SEP, fields: Sequence[str] = SINFO_FIEL
             cpus_total=cpus[3], mem_total_mib=mem_total, mem_alloc_mib=mem_alloc,
             mem_free_mib=parse_int(row["FreeMem"]), gres=gres_counts(row["Gres"], row["GresUsed"]),
             reason=None if reason is None or reason.lower() == "none" else reason,
+            mem_spec_limit_mib=mem_spec_limits.get(name, 0) if mem_spec_limits is not None else None,
         )
     pr.items.extend(by_name.values())
     return pr
@@ -126,35 +130,3 @@ def parse_sinfo(text: str, *, sep: str = SEP, fields: Sequence[str] = SINFO_FIEL
 def gpu_types(node: Node) -> frozenset[str]:
     """Distinct GPU types configured on a node (MIG profiles are distinct types)."""
     return frozenset(g.type for g in node.gres if g.name == "gpu" and g.type)
-
-
-def summarize(nodes: Iterable[Node], partitions: Sequence[str] | None = None) -> tuple[PartitionSummary, ...]:
-    """Per partition: node count, GPU totals, free GPUs on usable nodes with an idle CPU (planned ones also in
-    gpus_free_planned),
-    per-type (free, total) and node counts per base state."""
-    per_part: dict[str, list[Node]] = defaultdict(list)
-    for node in nodes:
-        for p in node.partitions:
-            per_part[p].append(node)
-    order = list(partitions) if partitions else sorted(per_part)
-    out: list[PartitionSummary] = []
-    for p in order:
-        members = per_part.get(p, [])
-        if not members and partitions:
-            continue
-        total = free = planned = 0
-        types: dict[str, list[int]] = {}
-        states: Counter[str] = Counter()
-        for node in members:
-            states[node.state] += 1
-            for gtype, node_free_n, node_total, node_planned in node_free(node):
-                total += node_total
-                free += node_free_n
-                planned += node_planned
-                t = types.setdefault(gtype, [0, 0])
-                t[0] += node_free_n
-                t[1] += node_total
-        out.append(PartitionSummary(name=p, nodes=len(members), gpus_total=total, gpus_free=free,
-                                    gpus_free_planned=planned, gpu_types={k: (v[0], v[1]) for k, v in types.items()},
-                                    states=dict(states)))
-    return tuple(out)

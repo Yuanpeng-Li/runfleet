@@ -925,7 +925,9 @@ def test_free_spots_add_up_to_the_panel_counts() -> None:
     nodes = (
         _node("n-a", ("flex-gpu",), "mixed", "v100", 4, 1),
         _node("n-b", ("flex-gpu", "flex-gpuxl"), "idle", "v100", 4, 0),
-        _node("n-c", ("flex-gpuxl",), "allocated", "v100", 4, 4, idle_cpus=0),
+        _node("n-c", ("flex-gpuxl",), "allocated", "v100", 4, 0, idle_cpus=0),
+        dataclasses.replace(_node("n-d", ("flex-gpu",), "mixed", "v100", 4, 0),
+                            mem_alloc_mib=1024, mem_total_mib=1024),
         dataclasses.replace(_node("n-m", ("flex-gpu",), "mixed", "nvidia_a100_1g.10gb", 7, 0),
                             gres=(GresCount("gpu", "nvidia_a100_1g.10gb", 7, 0, None),
                                   GresCount("gpu", "nvidia_a100_2g.20gb", 2, 0, None))),
@@ -939,6 +941,7 @@ def test_free_spots_add_up_to_the_panel_counts() -> None:
         assert sum(s.free for s in mine) == t.free and sum(s.total for s in mine) == t.total, key
     assert next(s for s in spots if s.key == "MIG slices (k2)").nodes == (("n-m", 9, 9),)
     v100 = next(s for s in spots if s.key == "V100" and s.partition == "flex-gpu")
+    assert (free.types["V100"].free, free.types["V100"].total) == (7, 16)
     assert v100.nodes == (("n-b", 4, 4), ("n-a", 3, 4))
     mig = [s for s in spots if s.key.startswith("MIG")]
     assert all(len({n for n, _f, _t in s.nodes}) == len(s.nodes) for s in mig)   # one entry per node, profiles summed

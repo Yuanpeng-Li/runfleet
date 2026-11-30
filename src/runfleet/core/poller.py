@@ -185,6 +185,8 @@ def _keep_sticky(caps: Capabilities, previous: Capabilities | None) -> Capabilit
     if previous is None or previous.cluster_name != caps.cluster_name:
         return caps
     keep = {f: getattr(previous, f) for f in STICKY_CAPS if not getattr(caps, f) and getattr(previous, f)}
+    if caps.node_mem_spec_limits is None and previous.node_mem_spec_limits is not None:
+        keep["node_mem_spec_limits"] = previous.node_mem_spec_limits
     return dataclasses.replace(caps, **keep) if keep else caps
 
 

@@ -318,6 +318,7 @@ HANDLERS: dict[str, Handler] = {
     "detect.tools": lambda t, h, s, now: render.detect_tools(h),
     "slurm.version": _simple(render.sinfo_version, "sinfo"),
     "slurm.config": _simple(render.slurm_config, "scontrol"),
+    "slurm.memspec": _simple(lambda c: Out(""), "scontrol"),  # demo nodes have no system memory reservation
     "slurm.assoc": _simple(render.sacctmgr_assoc, "sacctmgr"),
     "slurm.parts": _simple(render.scontrol_partitions, "scontrol"),
     "slurm.qos": _simple(render.sacctmgr_qos, "sacctmgr"),

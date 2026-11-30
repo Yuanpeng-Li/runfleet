@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-11-29
+
+### Fixed
+
+- Slurm nodes with zero idle CPUs or fully allocated job memory now contribute zero free GPUs and MIG slices
+  across the fleet view, node filter, GPU watches, and agent output. RunFleet accounts for memory reserved for
+  the system when Slurm reports `MemSpecLimit`.
+- When reading older snapshots, RunFleet updates free GPU counts only for partitions whose node records match
+  the saved summary. Partitions with incomplete records keep their counts and order.
+- On a node with all GPUs allocated, the detail view shows the earliest reported time limit among its GPU jobs.
+
 ## [0.9.6] - 2026-11-23
 
 ### Added
@@ -688,7 +699,8 @@ First public release.
   opt-in with `--yes`); `scripts/gen_docs.py`; `scripts/screenshots.py`.
 - CI: lint, types and tests on Python 3.11 and 3.13, plus a packaging job that runs the demo from the built wheel.
 
-[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.3...v0.9.4

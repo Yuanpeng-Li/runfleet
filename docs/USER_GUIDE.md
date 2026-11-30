@@ -304,7 +304,10 @@ right now by type across the whole fleet, your GPU types first (`H200  9  vega h
 jobs that ran low on time, restarted or left a GPU idle, which come from this session's alerts and so only appear
 for the events selected in `[notify]`, and your GPU watches that fired (`◎`). "Free" is what
 `sinfo` and `nvidia-smi` last reported (up to a few minutes old, `sinfo 2m ago`), not your quota: a partition limit,
-a QOS or someone faster may still take them. A cluster whose last `sinfo` failed or is much older than its polling
+a QOS or someone faster may still take them. On Slurm, a node contributes zero free GPUs or MIG slices if
+Slurm reports zero idle CPUs or its allocated memory (`AllocMem`) reaches the memory available to jobs.
+RunFleet deducts the system reservation (`MemSpecLimit`) from configured memory when it has that reading.
+Missing fields leave the other checks in effect. A cluster whose last `sinfo` failed or is much older than its polling
 pace is listed as `k2 ?` instead of counted, like a host that is down. Rows older than 20 h show their day
 (`Mon 11:00`), and events of a host you removed in Settings disappear from the panel. None of this polls anything new. Palette › *Fleet: compact cards* keeps
 the cards at their summary size; *Fleet: roomy cards* brings the roomy layout back (remembered in `ui.json`).
@@ -361,8 +364,8 @@ paid partition you have not used lately; `partitions` in the config pins the lis
 use, who runs there) and the detected capabilities. The JOBS column lists your job ids, then the other users with the
 GPUs they hold on the node (`bob×4 · carol×3`; `~2` is an even split of a multi-node job). The panel under the nodes
 lists every job on the selected node: user and real name, account, partition, GPUs, elapsed / limit and time left,
-yours first, then the job that ends soonest; on a full node it says when the next GPU frees up at the latest (time
-limits are upper bounds). Other users' jobs are read only while this screen is open (every 30 s), and only where the
+yours first, then the job with the least time left. When all GPUs are allocated, the panel shows the earliest
+time limit among the listed GPU jobs. Other users' jobs are read only while this screen is open (every 30 s), and only where the
 cluster lets users see them (`PrivateData=jobs` hides them; the panel then says so). A host that never
 connected shows only its connection panel (`c` log in, `e` details, `t` disable). A cluster's capabilities end with
 an `account` line: your accounts' used / limit SU and your CPU-h / GPU-h over the usage window (on clusters without SU

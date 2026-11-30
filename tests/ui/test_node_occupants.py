@@ -48,16 +48,18 @@ def test_occupant_panel_rows_sorted_by_time_left_and_subtitle() -> None:
     assert text[0].split()[:3] == ["JOB", "USER", "NAME"]
     assert [row.split()[1] for row in text[1:]] == ["carol", "dave", "bob"]           # ends soonest first
     assert "Carol Example" in text[1] and "2:17:30" in text[1]
-    assert sub == "next GPU frees in ≤ 2h17m"                                         # full node
+    assert sub == "next GPU job time limit in 2h17m"
     _lines, sub = occupant_lines(nodes["n-40-01"], 120, T0)
     assert sub == "1 GPU free now"
+    full = dataclasses.replace(nodes["n-40-01"], mem_alloc_mib=nodes["n-40-01"].mem_total_mib)
+    assert occupant_lines(full, 120, T0)[1] == "0 GPUs free now"
     later, sub = occupant_lines(nodes["n-31-01"], 120, T0 + timedelta(minutes=2))   # aged reading: times move on
     assert "2:15:30" in later[1].plain and sub.endswith("as of 2m ago")
     expired = T0 + timedelta(minutes=3, seconds=1)                                    # past NODE_JOBS_TTL: not shown
     assert occupant_lines(nodes["n-31-01"], 120, expired)[0][0].plain == "reading who runs on n-31-01…"
     assert jobs_cell(nodes["n-31-01"], [], 60, expired).plain == "—"
     split = dataclasses.replace(nodes["n-31-01"], jobs=(_job("9", "zed", None, 1, exact=False),))
-    assert occupant_lines(split, 120, T0)[1] == "next GPU frees in ≤ 1h"              # unknown split still holds GPUs
+    assert occupant_lines(split, 120, T0)[1] == "next GPU job time limit in 1h"       # unknown split still holds GPUs
     cpu = dataclasses.replace(nodes["n-31-01"], jobs=(_job("9", "zed", 0, 1),))
     assert occupant_lines(cpu, 120, T0)[1] == ""
 

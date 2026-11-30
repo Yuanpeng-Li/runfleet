@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from itertools import islice
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from runfleet.models import Node
+from runfleet.models import Node, PartitionSummary
 
 NULLISH = frozenset({"", "N/A", "n/a", "(null)", "None", "None assigned", "Unknown", "[N/A]", "[Not Supported]",
                      "[Unknown Error]"})
@@ -326,14 +326,46 @@ def is_planned(node: Node) -> bool:
 
 
 def node_free(node: Node) -> list[tuple[str, int, int, int]]:
-    """Per GPU gres of one node: (type, free, total, planned). Free = total − used on a usable node with an idle CPU
-    (GPUs on a node whose CPUs are all allocated cannot be scheduled: sinfo state "allocated"), else 0; planned = the
-    free ones when backfill has planned the node for a pending job. The type is "gpu" when the gres names none.
-    Shared by ``parse_sinfo.summarize`` and the Fleet panel (the UI never imports a backend)."""
+    """Return (type, free, total, planned) per GPU GRES. Known exhaustion of idle CPUs or allocatable RAM
+    excludes a node's free GPUs. Deduct the system reservation (MemSpecLimit) when reported."""
+    reserved_mib = node.mem_spec_limit_mib or 0
+    memory_full = (node.mem_alloc_mib is not None and node.mem_total_mib is not None
+                   and node.mem_alloc_mib + reserved_mib >= node.mem_total_mib)
+    available = node.usable and node.cpus_idle != 0 and not memory_full
     out: list[tuple[str, int, int, int]] = []
     for g in node.gres:
         if g.name != "gpu":
             continue
-        free = g.total - g.used if node.usable and node.cpus_idle != 0 else 0
+        free = g.total - g.used if available else 0
         out.append((g.type or "gpu", free, g.total, free if is_planned(node) else 0))
     return out
+
+
+def summarize_partitions(nodes: Iterable[Node], partitions: Sequence[str] | None = None) -> tuple[PartitionSummary, ...]:
+    """Count nodes by state and GPUs by type, including free and planned GPUs as computed by node_free."""
+    per_part: dict[str, list[Node]] = defaultdict(list)
+    for node in nodes:
+        for p in node.partitions:
+            per_part[p].append(node)
+    order = list(partitions) if partitions else sorted(per_part)
+    out: list[PartitionSummary] = []
+    for p in order:
+        members = per_part.get(p, [])
+        if not members and partitions:
+            continue
+        total = free = planned = 0
+        types: dict[str, list[int]] = {}
+        states: Counter[str] = Counter()
+        for node in members:
+            states[node.state] += 1
+            for gtype, node_free_n, node_total, node_planned in node_free(node):
+                total += node_total
+                free += node_free_n
+                planned += node_planned
+                t = types.setdefault(gtype, [0, 0])
+                t[0] += node_free_n
+                t[1] += node_total
+        out.append(PartitionSummary(name=p, nodes=len(members), gpus_total=total, gpus_free=free,
+                                    gpus_free_planned=planned, gpu_types={k: (v[0], v[1]) for k, v in types.items()},
+                                    states=dict(states)))
+    return tuple(out)

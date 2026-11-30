@@ -521,6 +521,7 @@ class Capabilities:
     qos_usage_factor: Mapping[str, float] = field(default_factory=dict)   # Account (§5.2.11): QOS name -> UsageFactor
                                              # (`slurm.qos`); {} = not known (job cost shows the factor as `×1?`)
     partition_charges: tuple[PartitionCharge, ...] = ()   # Account: every partition line of `slurm.parts`
+    node_mem_spec_limits: Mapping[str, int] | None = None # node name -> positive MemSpecLimit, in MiB
 
 @dataclass(frozen=True, slots=True)
 class HostMetrics:
@@ -807,7 +808,7 @@ class Node:
     flags: frozenset[str]        # "*" not responding, "~" powered off, "#" powering up, "!" pending power down,
                                  # "%" powering down, "$" maintenance, "@" pending reboot, "^" rebooting,
                                  # "-" planned by backfill (still usable), "+" multiple states
-    usable: bool                 # contributes free GPUs (rule §5.2.3)
+    usable: bool                 # eligible by node state and flags (§5.2.3)
     cpus_alloc: int | None
     cpus_idle: int | None
     cpus_other: int | None
@@ -819,6 +820,7 @@ class Node:
     reason: str | None
     jobs: tuple[NodeJob, ...] | None = None   # running jobs of every user (§5.2.9); None = not sampled lately
     jobs_at: datetime | None = None           # when `jobs` was sampled
+    mem_spec_limit_mib: int | None = None     # Slurm's system memory reservation
     # jobs_seen(now): `jobs` while younger than NODE_JOBS_TTL (3 min), else None
 
 @dataclass(frozen=True, slots=True)
@@ -844,7 +846,7 @@ class PartitionSummary:
     name: str
     nodes: int
     gpus_total: int
-    gpus_free: int               # sum over usable nodes of (total - used)
+    gpus_free: int               # unallocated GPUs on usable nodes with no known CPU or RAM exhaustion
     gpus_free_planned: int       # part of gpus_free on nodes that are planned for a pending job ("-" / planned)
     gpu_types: Mapping[str, tuple[int, int]]   # type -> (free, total)
     states: Mapping[str, int]    # base state -> node count
@@ -2626,6 +2628,7 @@ The **detect probe** (one round trip, purpose `detect`) holds the generic sectio
 | `detect.id` | `printf 'user=%s\nuid=%s\nhost=%s\ntz=%s\nepoch=%s\n' "$(id -un)" "$(id -u)" "$(hostname)" "$(date +%z)" "$(date +%s)"` | remote_user, uid, login_host, tz_offset, clock_skew |
 | `detect.tools` | `for c in squeue sacct sinfo scontrol sstat scancel sacctmgr nvidia-smi timeout less stat ps pgrep srun ssh sprio sshare sreport sbank; do command -v "$c" >/dev/null 2>&1 && echo "$c"; done; true` | tools (`sreport`, `sbank`: Account, §5.2.11) |
 | `slurm.version` (req `sinfo`) | `sinfo --version` | `slurm 25.05.8` → "25.05.8" |
+| `slurm.memspec` (req `scontrol`) | Read node configuration once during capability detection and return the node name and positive `MemSpecLimit` values | System memory reservation per node in MiB. Configuration changes take effect on a node sample after the next detection. |
 | `slurm.config` (req `scontrol`) | `scontrol show config \| grep -E '^(ClusterName\|AccountingStorageType\|JobAcctGatherType\|JobAcctGatherFrequency\|PreemptMode\|PrologFlags\|LaunchParameters\|MinJobAge\|PrivateData\|PriorityType\|PriorityWeight[A-Za-z]*\|PriorityFlags\|PriorityDecayHalfLife\|PriorityMaxAge\|PriorityUsageResetPeriod) '` | cluster_name, slurm_config (incl. the priority settings of §5.2.10), acct_gather_freq_s |
 | `slurm.assoc` (req `sacctmgr`) | `sacctmgr -n -P show assoc where user="$(id -un)" format=Cluster,Account,Partition,QOS` | associations |
 | `slurm.parts` (req `scontrol`) | `commands.PARTS_CMD`: `groups=` (comma-separated names from the group database via `getent`, not the session's groups), `parent=cluster\|account\|parent` lines walking up from the user's accounts (account-level `sacctmgr show assoc` rows, ≤ 6 levels, `root` left out), `parents=complete` when every sacctmgr call worked and the chain ended, then `scontrol show partition -o` (a value runs to the next ` Key=`, so names with spaces stay whole) | gpu_partitions: partitions with `gres/gpu` in TRES, not `Hidden`, `RootOnly`, `INACTIVE` or `DRAIN`, whose AllowGroups holds one of your groups and where, for some account, the association of this cluster for that partition (else the one for all partitions, as Slurm picks) passes AllowAccounts/DenyAccounts with the account or a parent (the lists are hierarchical; a DenyAccounts list needs `parents=complete`) and has a QOS passing AllowQos/DenyQos (an empty QOS list passes only unrestricted partitions). No association data at all: only partitions open to every account and QOS; associations on other clusters only: none. **partition_charges** (Account, §5.2.11): one `PartitionCharge` per partition line whose name passes the partition validator (`scontrol` without `-a` already leaves hidden partitions and those closed to the user's groups out), from the same lines: `TRESBillingWeights`, `QoS` (`N/A` → None), `AllowQos` (`ALL` → None), `DefCpuPerGPU`, `DefMemPerCPU` (`UNLIMITED` / absent → None), `PreemptMode` (upper case; absent / `N/A` → None: the cluster's `slurm_config` value applies; DETECT_REV 4) |
@@ -2909,8 +2912,10 @@ Account sections (timeout / max_stdout): `slurm.qos` 15 s / 64 KB, `slurm.acct_s
   `*~#!%$@^-+`). `CPUsState` `A/I/O/T`. `Gres`/`GresUsed`: split on commas **outside parentheses**
   (`gpu:tesla_v100-pcie-16gb:3(IDX:0,2-3)`), item `name[:type]:count[(…)]` (lyra has no parens: `gpu:V100:4`). Free per
   type = total − used. **Usable** (counts free GPUs): base ∈ {idle, mixed, allocated, completing, planned} and none of
-  the flags `* ~ # ! % $ @ ^`; partition `gpus_free` also skips nodes with no idle CPU (an `allocated` node's free GPUs
-  cannot be scheduled; M3 k2: 4 of 25). MIG profiles are separate types and are labelled as such (`A100-1g.10gb`, not
+  the flags `* ~ # ! % $ @ ^`. Free counts also exclude nodes with zero idle CPUs or
+  `AllocMem >= Memory - MemSpecLimit`. The memory check deducts the system reservation when known.
+  Each check applies when its required fields are known. MIG profiles are separate types
+  and are labelled as such (`A100-1g.10gb`, not
   `A100-80G`). The `-` flag (vega: 30 of 33 nodes `mixed-`) and the `planned` base state mean "planned
   by backfill for a pending job": usable, but their free GPUs also count into `gpus_free_planned` and the UI marks them.
   `reserved`, drain*, down, fail*, maint, future, inval, unknown, power_* → not usable. Rows per (node, partition) are
@@ -3075,7 +3080,7 @@ host detail is open** (`slurm.occupants` is a focused-only cadence group, §5.4)
   under the cursor: JOB, USER, NAME (GECOS), ACCOUNT, PARTITION, GPU, ELAPSED / LIMIT, LEFT, JOB NAME — own jobs
   first, then the one that ends soonest; ≤ 8 rows then `+N more`; columns dropped when narrow (account, name,
   partition, time). Times move on from `jobs_at`. Subtitle: `N GPUs free now`, or on a full node
-  `next GPU frees in ≤ 2h17m` (time limits are upper bounds; a job whose split is unknown counts as holding GPUs),
+  `next GPU job time limit in 2h17m` (a job whose split is unknown counts as holding GPUs),
   plus `as of 2m ago` once a reading is ≥ 90 s old.
   With `PrivateData=jobs` in `caps.slurm_config` the panel says only the user's jobs are listed.
 
@@ -4143,7 +4148,7 @@ lines come from a cached one-shot peek after 1 s of dwell (§4.7), not a stream.
 │  n-32-03   mixed-      36/28/64       368/503G          8/8  ████████        3090        bob×4 · grace×~4            │
 │  n-38-01   mixed       …              …                 4/4  ████            H200        2333760 · heidi×2           │
 │  n-40-01   mixed       …              …                 3/4  ███░            A100-40G    2332861 · 2332862 +1        │
-├ Jobs on n-31-01 ─────────────────────────────────────────────────────────────────────── next GPU frees in ≤ 2h17m ─┤
+├ Jobs on n-31-01 ──────────────────────────────────────────────────────────────── next GPU job time limit in 2h17m ─┤
 │  JOB        USER       NAME               ACCOUNT        PARTITION    GPU  ELAPSED / LIMIT     LEFT     JOB NAME     │
 │  2333115    carol      Carol Example      lab            gpu-pooling  3    1:42:30 / 4:00:00   2:17:30  llama-ft-lora│
 │  2333301    dave       Dave Sample        physics        gpu-pooling  1    0:18:02 / 1-00:00   23:41:58 jupyter      │
@@ -6267,7 +6272,7 @@ Owner = `Section.owner` (name prefix). All `meta` values are also interpolated (
 | Section | `meta` | Purpose |
 |---|---|---|
 | `detect.id`, `detect.tools` | — | identity, tz, epoch, tools |
-| `slurm.version`, `slurm.config`, `slurm.assoc`, `slurm.parts`, `slurm.sacctfmt`, `slurm.gputres` | — | capabilities, gpu_tres seed |
+| `slurm.version`, `slurm.config`, `slurm.memspec`, `slurm.assoc`, `slurm.parts`, `slurm.sacctfmt`, `slurm.gputres` | — | capabilities, gpu_tres seed |
 | `nvidia.version` | — | driver version |
 | `slurm.squeue` | `users: list[str]`, `extra: list[str]`, `sep: str`, `format: "O"\|"legacy"` | live jobs |
 | `slurm.sacct` | `since_s: int`, `fields: list[str]`, `sep: str` | history window |

@@ -1,3 +1,3 @@
 """[WP1] RunFleet: Slurm jobs and GPU machines in one terminal UI, over plain SSH."""
 
-__version__ = "0.9.6"
+__version__ = "0.9.7"

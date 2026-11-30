@@ -27,6 +27,7 @@ from runfleet import paths
 from runfleet.agent.data import HostHealth, SectionHealth
 from runfleet.models import (DETECT_REV, AccountReport, Capabilities, ConnState, HostSnapshot, HostStatus, Job,
                              JobKind, LogRef, NodeAlloc, from_json, to_json)
+from runfleet.util.slurmfmt import summarize_partitions
 
 log = logging.getLogger("runfleet.core.cache")
 
@@ -59,6 +60,23 @@ UPSERT_REPORT = ("INSERT INTO account_reports VALUES (?, ?, ?, ?) ON CONFLICT (h
 
 def _iso(dt: datetime | None) -> str | None:
     return None if dt is None else to_json(dt)
+
+
+def decode_snapshot(text: str) -> HostSnapshot:
+    """Upgrade a partition's free-GPU counts when its nodes reproduce the saved legacy summary."""
+    snap = from_json(HostSnapshot, json.loads(text))
+    if not snap.nodes or not snap.partitions:
+        return snap
+    names = [p.name for p in snap.partitions]
+    counted = {p.name: p for p in summarize_partitions(snap.nodes, names)}
+    changed = [p.name for p in snap.partitions if p.name in counted and counted[p.name] != p]
+    if not changed:
+        return snap
+    # A partial sinfo poll can carry nodes and summaries forward independently. Through 0.9.6 a summary
+    # used CPU and GRES counts only. Check the whole former summary before applying a memory correction.
+    legacy_nodes = (replace(n, mem_alloc_mib=None) for n in snap.nodes)
+    legacy = {p.name: p for p in summarize_partitions(legacy_nodes, changed)}
+    return replace(snap, partitions=tuple(counted[p.name] if p == legacy.get(p.name) else p for p in snap.partitions))
 
 
 def _dt(value: Any) -> datetime | None:
@@ -292,7 +310,7 @@ class Cache:
             rows = self._db.execute("SELECT host, json FROM snapshots").fetchall()
         for host, text in rows:
             try:
-                out[host] = from_json(HostSnapshot, json.loads(text))
+                out[host] = decode_snapshot(text)
             except (ValueError, TypeError, KeyError) as e:      # schema drift: ignore that row
                 log.info("cache: dropping unreadable snapshot of %s (%s)", host, e)
         return out

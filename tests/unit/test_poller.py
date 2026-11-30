@@ -609,6 +609,14 @@ async def test_redetect_keeps_known_usage_factors() -> None:
     assert _keep_sticky(replace(new, qos_usage_factor={"normal": 1.0}), old).qos_usage_factor == {"normal": 1.0}
 
 
+def test_redetect_can_clear_removed_memory_reservations() -> None:
+    old = stub_caps(SLURM, node_mem_spec_limits={"node-1": 4000})
+    unread = replace(old, node_mem_spec_limits=None)
+    assert _keep_sticky(unread, old).node_mem_spec_limits == {"node-1": 4000}
+    assert _keep_sticky(replace(unread, cluster_name="other"), old).node_mem_spec_limits is None
+    assert _keep_sticky(replace(unread, node_mem_spec_limits={}), old).node_mem_spec_limits == {}
+
+
 async def test_idle_pause_stops_all_polling(rig_factory: Callable[..., Rig]) -> None:
     rig = rig_factory()
     await settle()

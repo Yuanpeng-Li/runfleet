@@ -72,7 +72,7 @@ def test_detect_sections() -> None:
     names = [s.name for s in secs]
     assert names[:2] == ["detect.id", "detect.tools"]
     assert set(names) == {"detect.id", "detect.tools", "slurm.version", "slurm.config", "slurm.assoc",
-                          "slurm.parts", "slurm.qos", "slurm.sacctfmt", "slurm.gputres", "nvidia.version"}
+                          "slurm.parts", "slurm.memspec", "slurm.qos", "slurm.sacctfmt", "slurm.gputres", "nvidia.version"}
     by = {s.name: s for s in secs}
     assert by["slurm.version"].requires == ("sinfo",) and by["nvidia.version"].requires == ("nvidia-smi",)
     assert "date +%z" in by["detect.id"].cmd and "command -v" in by["detect.tools"].cmd
@@ -113,6 +113,7 @@ def test_k2_capabilities_and_profile() -> None:
         "detect.tools": result("detect.tools", tools_from_commands_fixture("k2")),
         "slurm.version": fixture_result("slurm.version", "k2", "sinfo_version"),
         "slurm.config": fixture_result("slurm.config", "k2", "slurm_config"),
+        "slurm.memspec": result("slurm.memspec", "n-31-01 4000"),
         "slurm.assoc": fixture_result("slurm.assoc", "k2", "sacctmgr_assoc"),
         "slurm.gputres": fixture_result("slurm.gputres", "k2", "sacct_completed_gpu_tres"),
         "nvidia.version": result("nvidia.version", "", 127, "missing:nvidia-smi"),
@@ -126,7 +127,8 @@ def test_k2_capabilities_and_profile() -> None:
     assert c.slurm_config["PreemptMode"] == "REQUEUE" and c.acct_gather_freq_s == 30
     assert c.driver_version is None
     assert c.qos_usage_factor == {} and c.partition_charges == ()       # no slurm.qos / slurm.parts here
-    assert c.detect_rev == DETECT_REV == 4
+    assert c.detect_rev == DETECT_REV == 5
+    assert c.node_mem_spec_limits == {"n-31-01": 4000}
 
 
 def test_charging_rules_reach_capabilities() -> None:

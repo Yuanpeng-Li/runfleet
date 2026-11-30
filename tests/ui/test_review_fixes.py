@@ -538,6 +538,24 @@ async def test_f1_inside_a_dialog_lists_its_keys(make_app: MakeApp) -> None:
         assert isinstance(app.screen, ConfirmScreen)
 
 
+async def test_free_gpu_node_filter_requires_cpu_and_memory(make_app: MakeApp) -> None:
+    app, svc = make_app()
+    host = svc.store.hosts["k2"]
+    snap = host.snapshot
+    assert snap is not None
+    available = next(n for n in snap.nodes if n.name == "n-40-01")
+    cpu_full = dataclasses.replace(available, name="cpu-full", cpus_alloc=available.cpus_total, cpus_idle=0)
+    mem_full = dataclasses.replace(available, name="mem-full", mem_alloc_mib=available.mem_total_mib)
+    host.snapshot = dataclasses.replace(snap, nodes=(available, cpu_full, mem_full))
+    async with app.run_test(size=BIG) as pilot:
+        app.action_open_host("k2")
+        await pilot.pause()
+        table = app.screen.query_one(NodeTable)
+        assert set(table.order) == {available.name, cpu_full.name, mem_full.name}
+        await pilot.press("f")
+        assert table.order == [available.name]
+
+
 # ---------------------------------------------------------------- UI-19 MY JOBS column
 async def test_node_table_lists_only_my_jobs(make_app: MakeApp) -> None:
     app, svc = make_app()
