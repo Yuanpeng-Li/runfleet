@@ -42,6 +42,7 @@ MAX_OCCUPANT_NODES = 1000                                # more nodes: select by
 
 SINFO_FIELDS = ["NodeList", "Partition", "StateLong", "CPUsState", "Memory", "AllocMem", "FreeMem", "Gres", "GresUsed",
                 "Reason"]                                # Reason last
+SINFO_LEGACY = "%N|%P|%T|%C|%m|0|(null)|%G|(null)|%E"    # Slurm <17 fallback without -O / %e
 
 # ---------------------------------------------------------------- validators (§5.2.2, util/shell.py)
 JOBID_RE = shell.JOBID_RE
@@ -80,26 +81,41 @@ def _q(values: Iterable[str]) -> str:
 
 
 # ---------------------------------------------------------------- commands
-def squeue_cmd(users: Sequence[str] | None, extra: Sequence[str], sep: str = SEP) -> str:
-    who = "--me" if not users else "-u " + shlex.quote(",".join(check_name(u, "user") for u in users))
+def _who(users: Sequence[str] | None, *, use_me: bool = True) -> str:
+    if users:
+        return "-u " + shlex.quote(",".join(check_name(u, "user") for u in users))
+    return "--me" if use_me else '-u "$(id -un)"'
+
+
+def squeue_cmd(users: Sequence[str] | None, extra: Sequence[str], sep: str = SEP, *, use_me: bool = True) -> str:
+    who = _who(users, use_me=use_me)
     fmt = ",".join(f"{f}:{sep}" for f in SQUEUE_FIELDS)
     return f"squeue {who} -h -O {shlex.quote(fmt)} {_q(check_squeue_arg(a) for a in extra)}".rstrip()
 
 
-def squeue_legacy_cmd(users: Sequence[str] | None, extra: Sequence[str]) -> str:
-    who = "--me" if not users else "-u " + shlex.quote(",".join(check_name(u, "user") for u in users))
+def squeue_legacy_cmd(users: Sequence[str] | None, extra: Sequence[str], *, use_me: bool = True) -> str:
+    who = _who(users, use_me=use_me)
     return f"squeue {who} -h -o {shlex.quote(SQUEUE_LEGACY)} {_q(check_squeue_arg(a) for a in extra)}".rstrip()
+
+
+_SACCT_FULL_CENSUS_SENTINEL = frozenset({"JobID", "State", "Elapsed", "User"})
 
 
 def sacct_fields(caps_fields: frozenset[str]) -> list[str]:
     """SACCT_FIELDS + StdOut/StdErr when this sacct knows them + WorkDir (last: it is free text)."""
     extra = ["StdOut", "StdErr"] if {"StdOut", "StdErr"} <= caps_fields else []
-    return [*SACCT_FIELDS, *extra, "WorkDir"]
+    fields = [*SACCT_FIELDS, *extra, "WorkDir"]
+    # Filter unsupported columns only when caps_fields holds a full `sacct --helpformat` census, not small stubs.
+    if _SACCT_FULL_CENSUS_SENTINEL <= caps_fields:
+        return [f for f in fields if f in caps_fields]
+    return fields
 
 
-def sacct_window_cmd(since_s: int, fields: Sequence[str], sep: str = SEP) -> str:
+def sacct_window_cmd(since_s: int, fields: Sequence[str], sep: str = SEP, *, legacy_start: bool = False) -> str:
+    s = int(since_s)
+    start = f'"$(date -d \'-{s} seconds\' +%Y-%m-%dT%H:%M:%S 2>/dev/null || echo now-{s}seconds)"' if legacy_start else f"now-{s}seconds"
     # relative start avoids timezone parsing; -E now is REQUIRED for any state filtering (field probes)
-    return (f'sacct -u "$(id -un)" -S now-{int(since_s)}seconds -E now -X -P --delimiter={shlex.quote(sep)} -n '
+    return (f'sacct -u "$(id -un)" -S {start} -E now -X -P --delimiter={shlex.quote(sep)} -n '
             f'--format={",".join(fields)}')
 
 
@@ -131,9 +147,12 @@ def logstat_cmd(paths: Sequence[str]) -> str:              # parse with rsplit("
     return shell.guarded_logstat(_q(check_path(p) for p in paths))
 
 
-def sinfo_cmd(partitions: Sequence[str], sep: str = SEP) -> str:
-    fmt = ",".join(f"{f}:{sep}" for f in SINFO_FIELDS)
+def sinfo_cmd(partitions: Sequence[str], sep: str = SEP, *, legacy: bool = False) -> str:
     parts = ",".join(check_name(p, "partition") for p in partitions)
+    if legacy:
+        fmt = SINFO_LEGACY.replace("|", sep) if sep != "|" else SINFO_LEGACY
+        return f"sinfo -h -N -p {shlex.quote(parts)} -o {shlex.quote(fmt)}"
+    fmt = ",".join(f"{f}:{sep}" for f in SINFO_FIELDS)
     return f"sinfo -h -N -p {shlex.quote(parts)} -O {shlex.quote(fmt)}"
 
 

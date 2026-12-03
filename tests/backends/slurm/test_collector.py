@@ -920,3 +920,37 @@ def test_sstat_of_jobs_that_all_ended_is_an_answer(line: str) -> None:
     assert not sstat_steps_gone(other)
     out = tick(c, cx, other)
     assert "slurm.sstat" not in out.handled and [e for e in out.errors if e.section == "slurm.sstat"]
+
+
+def test_legacy_slurm_15_commands_and_sacct_filtering() -> None:
+    """Slurm <17 (e.g. 15.08) falls back from `--me` / `-O` / `now-Nseconds` and drops unsupported sacct columns."""
+    from runfleet.backends.slurm.parse_sinfo import parse_sinfo
+
+    legacy_helpformat = frozenset({
+        "JobID", "JobIDRaw", "JobName", "User", "Account", "QOS", "Partition", "State",
+        "ExitCode", "DerivedExitCode", "Submit", "Start", "End", "Elapsed", "Timelimit",
+        "AllocCPUS", "ReqMem", "NNodes", "NodeList",
+    })
+    cx = ctx("k2", slurm_version="15.08.0-0pre3", sacct_fields=legacy_helpformat, gpu_partitions=("gpu",))
+    secs = {s.name: s for s in SlurmCollector(cx.host).sections(
+        frozenset({"slurm.jobs", "slurm.history", "slurm.nodes"}), cx
+    )}
+
+    sq = secs["slurm.squeue"]
+    assert '--me' not in sq.cmd and '-u "$(id -un)"' in sq.cmd and sq.meta["format"] == "legacy"
+
+    sa = secs["slurm.sacct"]
+    assert "date -d '-259200 seconds'" in sa.cmd
+    for unsupported in ("Reason", "ReqTRES", "AllocTRES", "WorkDir"):
+        assert unsupported not in sa.meta["fields"]
+
+    si = secs["slurm.sinfo"]
+    assert " -o " in si.cmd and " -O " not in si.cmd
+    parsed = parse_sinfo("node01|gpu*|idle|0/36/0/36|15000|0|(null)|(null)|(null)|none\n", sep=si.meta["sep"])
+    assert not parsed.mostly_bad and len(parsed.items) == 1 and parsed.items[0].name == "node01"
+
+    # Slurm 20.11 keeps modern -O/-S formats but avoids `--me` (added in 21.08)
+    cx20 = ctx("k2", slurm_version="20.11.9")
+    sq20 = SlurmCollector(cx20.host).sections(frozenset({"slurm.jobs"}), cx20)[0]
+    assert '--me' not in sq20.cmd and '-u "$(id -un)"' in sq20.cmd and sq20.meta["format"] == "O"
+
