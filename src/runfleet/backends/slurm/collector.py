@@ -458,7 +458,9 @@ class SlurmCollector(SchedulerCollector):
         if not parts:
             return None
         legacy = _is_legacy_slurm(ctx.caps.slurm_version)
-        sep = cmds.FALLBACK_SEP if legacy else self._sep["sinfo"]
+        if legacy:
+            self._sep["sinfo"] = cmds.FALLBACK_SEP
+        sep = self._sep["sinfo"]
         self._sinfo_parts = tuple(parts)
         return Section("slurm.sinfo", cmds.sinfo_cmd(parts, sep, legacy=legacy), timeout=20, requires=("sinfo",),
                        meta={"partitions": parts, "sep": sep})
