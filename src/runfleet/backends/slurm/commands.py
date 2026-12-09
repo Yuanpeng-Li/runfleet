@@ -42,7 +42,7 @@ MAX_OCCUPANT_NODES = 1000                                # more nodes: select by
 
 SINFO_FIELDS = ["NodeList", "Partition", "StateLong", "CPUsState", "Memory", "AllocMem", "FreeMem", "Gres", "GresUsed",
                 "Reason"]                                # Reason last
-SINFO_LEGACY = "%N|%P|%T|%C|%m|(null)|(null)|%G|(null)|%E"    # Slurm <17 fallback without -O / %e
+SINFO_LEGACY = "%N|%P|%T|%C|%m|(null)|(null)|%G|unknown|%E"    # Slurm <17 fallback without -O / %e
 
 # ---------------------------------------------------------------- validators (§5.2.2, util/shell.py)
 JOBID_RE = shell.JOBID_RE

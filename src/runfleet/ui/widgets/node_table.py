@@ -37,10 +37,11 @@ def node_state_text(node: Node) -> Text:
     return Text(state, style=style)
 
 
-def gpu_totals(node: Node) -> tuple[int, int, str]:
+def gpu_totals(node: Node) -> tuple[int | None, int, str]:
     gpus = [g for g in node.gres if g.name == "gpu"]
     total = sum(g.total for g in gpus)
-    used = sum(g.used for g in gpus)
+    counts = [g.used for g in gpus if g.used is not None]
+    used = sum(counts) if len(counts) == len(gpus) else None
     types = sorted({g.type for g in gpus if g.type})
     if len(types) > 1:
         label = f"{types[0].split('_')[0] if '_' in types[0] else types[0]} MIG ({len(types)} types)"
@@ -156,7 +157,9 @@ def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool
         lines.append(Text("this cluster hides other users' jobs (PrivateData=jobs): only yours are listed",
                           style=theme.dim()))
     used, total, _label = gpu_totals(node)
-    if used < total:
+    if used is None:
+        sub = "GPU usage unknown"
+    elif used < total:
         free = _free_gpu_count(node)
         sub = f"{free} GPU{'s' if free != 1 else ''} free now"
     elif total:
@@ -276,9 +279,9 @@ class NodeTable(ClickTable):
         for node, used, total, label in rows:
             cpu = (f"{node.cpus_alloc}/{node.cpus_idle}/{node.cpus_total}"
                    if node.cpus_total is not None else humanize.NA)
-            mem = (f"{(node.mem_alloc_mib or 0) // 1024}/{(node.mem_total_mib or 0) // 1024}G"
-                   if node.mem_total_mib else humanize.NA)
-            gpu = Text(f"{used}/{total}".ljust(6))
+            alloc_gib = "?" if node.mem_alloc_mib is None else str(node.mem_alloc_mib // 1024)
+            mem = f"{alloc_gib}/{node.mem_total_mib // 1024}G" if node.mem_total_mib else humanize.NA
+            gpu = Text(f"{used if used is not None else '?'}/{total}".ljust(6))
             gpu.append_text(render.count_bar(used, total, max_cells=14))
             my = jobs_cell(node, by_node.get(node.name, []), widths["jobs"], now)
             cells = {"node": Text(humanize.truncate_left(node.name, widths["node"] - 1)), "state": node_state_text(node), "cpu": Text(cpu, style=theme.muted()),

@@ -389,7 +389,7 @@ class GresCount:
     name: str                    # "gpu" | "shard"
     type: str | None             # "nvidia_a100_80gb_pcie_3g.40gb" (MIG profiles are distinct types)
     total: int
-    used: int
+    used: int | None             # None when the Slurm format cannot report allocated GRES
     used_indices: str | None     # "0,2-3" / None for N/A
 
 @dataclass(frozen=True, slots=True)

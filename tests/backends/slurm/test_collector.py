@@ -946,14 +946,16 @@ def test_legacy_slurm_15_commands_and_sacct_filtering() -> None:
     assert " -o " in si.cmd and " -O " not in si.cmd
     fmt = shlex.split(si.cmd)[-1]
     values = {"%N": "node01", "%P": "gpu*", "%T": "mixed", "%C": "4/32/0/36", "%m": "15000",
-              "%G": "(null)", "%E": "none"}
+              "%G": "gpu:v100:4", "%E": "none"}
     row = "|".join(values.get(column, column) for column in fmt.split("|"))
     out = tick(collector, cx, result("slurm.sinfo", row))
     assert out.nodes is not None and len(out.nodes) == 1
     node = out.nodes[0]
     assert (node.name, node.cpus_alloc, node.mem_total_mib) == ("node01", 4, 15000)
     assert node.mem_alloc_mib is None
+    assert node.gres[0].used is None
     assert out.partitions is not None and out.partitions[0].name == "gpu"
+    assert (out.partitions[0].gpus_total, out.partitions[0].gpus_free) == (4, 0)
 
     # Slurm 20.11 keeps modern -O/-S formats but avoids `--me` (added in 21.08)
     cx20 = ctx("k2", slurm_version="20.11.9")

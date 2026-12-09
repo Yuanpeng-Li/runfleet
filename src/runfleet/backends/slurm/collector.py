@@ -1544,7 +1544,7 @@ def _has_squeue_me(version: str | None) -> bool:
 
 
 def _is_legacy_slurm(version: str | None) -> bool:
-    """Slurm < 17.0 (e.g. 15.08) lacks squeue -O tres-*, sinfo -O, and `sacct -S now-Nseconds`."""
+    """Use conservative polling formats for pre-17 deployments, including 15.08 prereleases."""
     parsed = _parse_slurm_version(version)
     return parsed is not None and parsed < (17, 0)
 
