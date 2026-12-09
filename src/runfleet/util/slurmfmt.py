@@ -336,7 +336,7 @@ def node_free(node: Node) -> list[tuple[str, int, int, int]]:
     for g in node.gres:
         if g.name != "gpu":
             continue
-        free = g.total - g.used if available else 0
+        free = g.total - g.used if available and g.used is not None else 0
         out.append((g.type or "gpu", free, g.total, free if is_planned(node) else 0))
     return out
 

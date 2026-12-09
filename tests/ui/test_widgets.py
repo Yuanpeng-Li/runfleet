@@ -259,6 +259,8 @@ def test_node_helpers() -> None:
     k2 = _states()["k2"]
     planned = next(n for n in k2.snapshot.nodes if n.name == "n-31-05")      # type: ignore[union-attr]
     assert gpu_totals(planned) == (0, 12, "A100-3g.40gb")          # humanized like every other view
+    unknown = dataclasses.replace(planned, gres=tuple(dataclasses.replace(g, used=None) for g in planned.gres))
+    assert gpu_totals(unknown) == (None, 12, "A100-3g.40gb")
     mig = dataclasses.replace(planned, gres=planned.gres + (dataclasses.replace(planned.gres[0],
                                                                                  type="nvidia_a100_1g.10gb"),))
     assert "MIG (2 types)" in gpu_totals(mig)[2]

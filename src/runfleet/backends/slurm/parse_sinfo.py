@@ -74,7 +74,8 @@ def gres_counts(gres: str | None, used: str | None) -> tuple[GresCount, ...]:
     out: list[GresCount] = []
     for key, total in totals.items():
         n_used, idx = used_map.get(key, (0, None))
-        out.append(GresCount(name=key[0], type=key[1], total=total, used=min(n_used, total), used_indices=idx))
+        allocated = None if used == "unknown" else min(n_used, total)
+        out.append(GresCount(name=key[0], type=key[1], total=total, used=allocated, used_indices=idx))
     return tuple(out)
 
 

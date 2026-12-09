@@ -312,13 +312,16 @@ class SlurmCollector(SchedulerCollector):
     def _squeue_section(self, ctx: HostContext) -> Section:
         s = ctx.host.slurm
         users = list(s.users) or None
+        use_me = _has_squeue_me(ctx.caps.slurm_version)
+        if _is_legacy_slurm(ctx.caps.slurm_version):
+            self._squeue_legacy = True
         if self._squeue_legacy:
-            cmd = cmds.squeue_legacy_cmd(users, s.squeue_args)
+            cmd = cmds.squeue_legacy_cmd(users, s.squeue_args, use_me=use_me)
             meta: dict[str, object] = {"users": list(s.users), "extra": list(s.squeue_args), "sep": "|",
                                        "format": "legacy"}
         else:
             sep = self._sep["squeue"]
-            cmd = cmds.squeue_cmd(users, s.squeue_args, sep)
+            cmd = cmds.squeue_cmd(users, s.squeue_args, sep, use_me=use_me)
             meta = {"users": list(s.users), "extra": list(s.squeue_args), "sep": sep, "format": "O"}
         return Section("slurm.squeue", cmd, timeout=20, requires=("squeue",), meta=meta)
 
@@ -378,8 +381,10 @@ class SlurmCollector(SchedulerCollector):
         self._sacct_fields = cmds.sacct_fields(ctx.caps.sacct_fields)
         sep = self._sep["sacct"]
         since = self._since_s(ctx)
-        return Section("slurm.sacct", cmds.sacct_window_cmd(since, self._sacct_fields, sep), timeout=30,
-                       requires=("sacct",), meta={"since_s": since, "fields": list(self._sacct_fields), "sep": sep})
+        legacy_start = _is_legacy_slurm(ctx.caps.slurm_version)
+        return Section("slurm.sacct", cmds.sacct_window_cmd(since, self._sacct_fields, sep, legacy_start=legacy_start),
+                       timeout=30, requires=("sacct",),
+                       meta={"since_s": since, "fields": list(self._sacct_fields), "sep": sep})
 
     def _vanished_due(self, now: datetime) -> list[str]:
         """Vanished ids whose next accounting lookup is due, oldest first (bounded tries with backoff)."""
@@ -452,9 +457,12 @@ class SlurmCollector(SchedulerCollector):
         parts = self.partitions(ctx)
         if not parts:
             return None
+        legacy = _is_legacy_slurm(ctx.caps.slurm_version)
+        if legacy:
+            self._sep["sinfo"] = cmds.FALLBACK_SEP
         sep = self._sep["sinfo"]
         self._sinfo_parts = tuple(parts)
-        return Section("slurm.sinfo", cmds.sinfo_cmd(parts, sep), timeout=20, requires=("sinfo",),
+        return Section("slurm.sinfo", cmds.sinfo_cmd(parts, sep, legacy=legacy), timeout=20, requires=("sinfo",),
                        meta={"partitions": parts, "sep": sep})
 
     def _occupant_sections(self, ctx: HostContext) -> list[Section]:
@@ -1518,10 +1526,27 @@ def _shell_node(job: Job, node: str | None) -> str | None:
     return target if target is not None and _NODE_RE.match(target) else None
 
 
+def _parse_slurm_version(version: str | None) -> tuple[int, int] | None:
+    m = re.match(r"(\d+)\.(\d+)", version or "")
+    return (int(m[1]), int(m[2])) if m else None
+
+
 def _has_overlap(version: str | None) -> bool:
     """`srun --overlap` exists since 20.11 (and is needed there to share the job's CPUs/GPUs); unknown = assume so."""
-    m = re.match(r"(\d+)\.(\d+)", version or "")
-    return m is None or (int(m[1]), int(m[2])) >= (20, 11)
+    parsed = _parse_slurm_version(version)
+    return parsed is None or parsed >= (20, 11)
+
+
+def _has_squeue_me(version: str | None) -> bool:
+    """`squeue --me` was added in 21.08; older Slurm needs `-u "$(id -un)"`."""
+    parsed = _parse_slurm_version(version)
+    return parsed is None or parsed >= (21, 8)
+
+
+def _is_legacy_slurm(version: str | None) -> bool:
+    """Use conservative polling formats for pre-17 deployments, including 15.08 prereleases."""
+    parsed = _parse_slurm_version(version)
+    return parsed is not None and parsed < (17, 0)
 
 
 _NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")

@@ -920,3 +920,45 @@ def test_sstat_of_jobs_that_all_ended_is_an_answer(line: str) -> None:
     assert not sstat_steps_gone(other)
     out = tick(c, cx, other)
     assert "slurm.sstat" not in out.handled and [e for e in out.errors if e.section == "slurm.sstat"]
+
+
+def test_legacy_slurm_15_commands_and_sacct_filtering() -> None:
+    """Slurm <17 (e.g. 15.08) falls back from `--me` / `-O` / `now-Nseconds` and drops unsupported sacct columns."""
+    legacy_helpformat = frozenset({
+        "JobID", "JobIDRaw", "JobName", "User", "Account", "QOS", "Partition", "State",
+        "ExitCode", "DerivedExitCode", "Submit", "Start", "End", "Elapsed", "Timelimit",
+        "AllocCPUS", "ReqMem", "NNodes", "NodeList",
+    })
+    cx = ctx("k2", slurm_version="15.08.0-0pre3", sacct_fields=legacy_helpformat, gpu_partitions=("gpu",))
+    collector = SlurmCollector(cx.host)
+    due = frozenset({"slurm.jobs", "slurm.history", "slurm.nodes"})
+    secs = {s.name: s for s in collector.sections(due, cx)}
+
+    sq = secs["slurm.squeue"]
+    assert '--me' not in sq.cmd and '-u "$(id -un)"' in sq.cmd and sq.meta["format"] == "legacy"
+
+    sa = secs["slurm.sacct"]
+    assert "date -d '-259200 seconds'" in sa.cmd
+    for unsupported in ("Reason", "ReqTRES", "AllocTRES", "WorkDir"):
+        assert unsupported not in sa.meta["fields"]
+
+    si = secs["slurm.sinfo"]
+    assert " -o " in si.cmd and " -O " not in si.cmd
+    fmt = shlex.split(si.cmd)[-1]
+    values = {"%N": "node01", "%P": "gpu*", "%T": "mixed", "%C": "4/32/0/36", "%m": "15000",
+              "%G": "gpu:v100:4", "%E": "none"}
+    row = "|".join(values.get(column, column) for column in fmt.split("|"))
+    out = tick(collector, cx, result("slurm.sinfo", row))
+    assert out.nodes is not None and len(out.nodes) == 1
+    node = out.nodes[0]
+    assert (node.name, node.cpus_alloc, node.mem_total_mib) == ("node01", 4, 15000)
+    assert node.mem_alloc_mib is None
+    assert node.gres[0].used is None
+    assert out.partitions is not None and out.partitions[0].name == "gpu"
+    assert (out.partitions[0].gpus_total, out.partitions[0].gpus_free) == (4, 0)
+
+    # Slurm 20.11 keeps modern -O/-S formats but avoids `--me` (added in 21.08)
+    cx20 = ctx("k2", slurm_version="20.11.9")
+    sq20 = SlurmCollector(cx20.host).sections(frozenset({"slurm.jobs"}), cx20)[0]
+    assert '--me' not in sq20.cmd and '-u "$(id -un)"' in sq20.cmd and sq20.meta["format"] == "O"
+
