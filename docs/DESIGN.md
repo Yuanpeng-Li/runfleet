@@ -128,7 +128,7 @@ description = "All your Slurm jobs and GPU machines in one terminal: queues, GPU
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-authors = [{ name = "Yuanpeng Li", email = "liyp1220@gmail.com" }]
+authors = [{ name = "Yuanpeng Li" }]
 dependencies = [
   "textual>=8.2.8,<9",
   "rich>=15.0",

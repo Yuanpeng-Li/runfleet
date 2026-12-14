@@ -2,8 +2,8 @@
 
 The app owns the cross-screen state (host scope, rate multiplier, persisted Jobs-view settings), the global
 actions of §7.8 and the action flow of §6.3 (action menu -> confirm -> execute -> toast). It talks to the core only
-through :class:`~runfleet.core.service.FleetAPI`; :meth:`run_external` (and :meth:`run_external_sequence`, log in to
-all) are the only places that suspend the TUI.
+through :class:`~runfleet.core.service.FleetAPI`. Both :meth:`run_external` and :meth:`run_external_sequence` use
+:meth:`_external_terminal` to suspend the TUI.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ import subprocess
 import sys
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -833,7 +834,7 @@ class RunFleetApp(App[None]):
         host = host or self._current_host()
         if host is None:
             return
-        rc = self.run_external(self.service.shell_argv(host), pause_on_error=True)
+        rc = self.run_external(self.service.shell_argv(host), pause_on_error=True, shell_title_fallback=True)
         if rc is not None:
             self._after_interactive(host)
 
@@ -866,7 +867,8 @@ class RunFleetApp(App[None]):
             if fresh is None or fresh.state is not JobState.RUNNING or node not in fresh.nodes:
                 self.toast(f"{node} is no longer part of job {job.key.label} — press s again", severity="warning")
                 return
-        rc = self.run_external(self.service.shell_argv(job.key.host, job.key, node), pause_on_error=True)
+        rc = self.run_external(self.service.shell_argv(job.key.host, job.key, node),
+                               pause_on_error=True, shell_title_fallback=True)
         if rc is not None:
             self._after_interactive(job.key.host)
 
@@ -1406,10 +1408,41 @@ class RunFleetApp(App[None]):
         with spawn.loop_frozen():
             super().action_suspend_process()
 
+    @contextmanager
+    def _external_terminal(self, *, shell_title_fallback: bool = False) -> Iterator[None]:
+        """Suspend for one command or login batch and restore the terminal's tab and window titles."""
+        # Shell prompts can change both titles. Textual stops its writer while suspended, so save before
+        # the handoff and restore after the driver restarts.
+        driver = self._driver
+        title_driver: Driver | None = None
+        if driver is not None and driver.can_suspend and not driver.is_headless:
+            with suppress(OSError, ValueError):
+                driver.write("\x1b[22;0t")
+                title_driver = driver
+        failure: BaseException | None = None
+        try:
+            with self.suspend():
+                try:
+                    # Pause in-flight probe timers while the loop is blocked. Ctrl-C ends the foreground step.
+                    with spawn.loop_frozen(), rfplatform.ctrl_c_raises():
+                        yield
+                except BaseException as exc:
+                    # Textual 8.2 resumes its driver only on a normal exit from suspend().
+                    failure = exc
+        finally:
+            if title_driver is not None:
+                # Set the shell fallback before the pop. Other programs should leave custom titles alone
+                # on terminals that ignore the xterm title stack.
+                fallback = f"\x1b]0;{self.TITLE}\x07" if shell_title_fallback else ""
+                with suppress(OSError, ValueError):
+                    title_driver.write(f"{fallback}\x1b[23;0t")
+        if failure is not None:
+            raise failure
+
     def run_external(self, argv: list[str], *, banner: str | None = None, fail_log: str | None = None,
                      connect_host: str | None = None, pause_on_error: bool = False,
-                     login: Callable[[], int] | None = None) -> int | None:
-        """Run ``argv`` in the real terminal with the TUI suspended; the ONLY place that suspends (tests patch it).
+                     login: Callable[[], int] | None = None, shell_title_fallback: bool = False) -> int | None:
+        """Run ``argv`` in the real terminal with the TUI suspended.
 
         Returns the exit code, or None when suspending is impossible (a modal then shows the command to run; its
         *Done* re-prepares ``connect_host``, which only a login passes). ``pause_on_error``: a command that fails
@@ -1419,8 +1452,7 @@ class RunFleetApp(App[None]):
         """
         rc = 130
         try:
-            # the loop is blocked: in-flight probe timers must not count; Ctrl-C ends the step, never RunFleet
-            with self.suspend(), spawn.loop_frozen(), rfplatform.ctrl_c_raises():
+            with self._external_terminal(shell_title_fallback=shell_title_fallback):
                 try:
                     if banner:
                         print(banner, flush=True)
@@ -1446,13 +1478,15 @@ class RunFleetApp(App[None]):
 
     def run_external_sequence(self, steps: Sequence[tuple[list[str], str, str | None]],
                               logins: Sequence[Callable[[], int] | None] | None = None) -> list[int] | None:
-        """Several commands in ONE suspend (log in to all), each after its banner; besides :meth:`run_external` the
-        only place that suspends (tests patch it). ``steps``: (argv, banner, ssh log shown when it fails); ``logins``
-        (parallel to ``steps``): a transport login to run instead of that argv (§4.8). Ctrl-C skips to the next one
-        (rc 130); Enter is asked once at the end when one failed. None: cannot suspend."""
+        """Run several commands in one suspension (log in to all), each after its banner.
+
+        Each step gives the argv, banner and ssh log to show on failure. A matching entry in ``logins`` can
+        supply a transport login in place of the argv (§4.8). Ctrl-C skips to the next step (rc 130). Ask for
+        Enter once at the end if any step failed. Return None if suspension is unavailable.
+        """
         rcs: list[int] = []
         try:
-            with self.suspend(), spawn.loop_frozen(), rfplatform.ctrl_c_raises():
+            with self._external_terminal():
                 for i, (argv, banner, fail_log) in enumerate(steps):
                     try:
                         print(banner, flush=True)

@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import subprocess
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from textual.app import SuspendNotSupported
+from textual.driver import Driver
 from textual.widgets import Button, Checkbox, Input
 
 import runfleet.ui.app as app_module
@@ -382,6 +385,71 @@ async def test_a_late_doctor_result_does_not_cover_another_dialog(make_app: Make
 
 
 # ---------------------------------------------------------------- UI-37 / UI-41 / UI-40 / UI-31 external programs
+@pytest.fixture
+def terminal_app(make_app: MakeApp, monkeypatch: pytest.MonkeyPatch) -> tuple[RunFleetApp, list[str]]:
+    """Run Textual's real suspend context with a recording driver."""
+    app, _ = make_app()
+    events: list[str] = []
+    driver = MagicMock(spec=Driver, can_suspend=True, is_headless=False)
+    driver.write.side_effect = events.append
+    driver.suspend_application_mode.side_effect = lambda: events.append("suspend")
+    driver.resume_application_mode.side_effect = lambda: events.append("resume")
+    monkeypatch.setattr(app, "_driver", driver)
+    return app, events
+
+
+def test_host_and_job_shells_restore_the_title(terminal_app: tuple[RunFleetApp, list[str]],
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    app, events = terminal_app
+
+    def shell(argv: list[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
+        events.append("\x1b]0;user@node:/work\x07")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", shell)
+    app.action_shell_host("k2")
+    job = app.store.job(JobKey("k2", "2332861"))
+    assert job is not None
+    app._shell_job_on(job, None)
+    assert events == ["\x1b[22;0t", "suspend", "\x1b]0;user@node:/work\x07",
+                      "resume", "\x1b]0;RunFleet\x07\x1b[23;0t"] * 2
+
+
+def test_logins_do_not_replace_custom_titles(terminal_app: tuple[RunFleetApp, list[str]]) -> None:
+    """One save/restore per suspension, no title override on terminals that ignore the stack."""
+    app, events = terminal_app
+
+    def aborted() -> int:
+        events.append("Ctrl-C")
+        raise KeyboardInterrupt
+
+    assert app.run_external(["ssh", "k2"], login=lambda: 0) == 0
+    steps = [(["ssh", "k2"], "1/2", None), (["ssh", "lynx"], "2/2", None)]
+    assert app.run_external_sequence(steps, [lambda: 0, aborted]) == [0, 130]
+    assert events == ["\x1b[22;0t", "suspend", "resume", "\x1b[23;0t",
+                      "\x1b[22;0t", "suspend", "Ctrl-C", "resume", "\x1b[23;0t"]
+
+
+def test_external_exception_resumes_before_title_restore(terminal_app: tuple[RunFleetApp, list[str]]) -> None:
+    app, events = terminal_app
+
+    def broken_login() -> int:
+        raise RuntimeError("unexpected login failure")
+
+    with pytest.raises(RuntimeError, match="unexpected login failure"):
+        app.run_external(["ssh", "k2"], login=broken_login)
+    assert events == ["\x1b[22;0t", "suspend", "resume", "\x1b[23;0t"]
+
+
+def test_failed_title_save_does_not_pop_an_older_title(make_app: MakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, _ = make_app()
+    driver = MagicMock(spec=Driver, can_suspend=True, is_headless=False)
+    driver.write.side_effect = OSError("title write failed")
+    monkeypatch.setattr(app, "_driver", driver)
+    assert app.run_external(["ssh", "k2"], login=lambda: 0) == 0
+    driver.write.assert_called_once_with("\x1b[22;0t")
+
+
 async def test_manual_command_records_the_target_host(make_app: MakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
     app, svc = make_app()
 

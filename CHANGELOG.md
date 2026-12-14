@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-13
+
+### Fixed
+
+- Exiting a host or job shell opened with `s` restores the previous tab and window titles. Terminals that
+  cannot save titles show `RunFleet` instead of the remote host and path.
+- RunFleet resumes the terminal before reporting an unexpected error from a login or external command.
+- On older Slurm clusters, RunFleet uses compatible commands for the job queue, history and node list.
+  The node table shows `?` for unavailable GPU or memory usage. GPUs with unknown usage no longer count
+  as free. Thanks to @daytime001 (#18).
+
 ## [0.10.0] - 2026-11-29
 
 ### Added
@@ -708,7 +719,8 @@ First public release.
   opt-in with `--yes`); `scripts/gen_docs.py`; `scripts/screenshots.py`.
 - CI: lint, types and tests on Python 3.11 and 3.13, plus a packaging job that runs the demo from the built wheel.
 
-[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.5...v0.9.6
