@@ -119,7 +119,8 @@ class ActionParam:
 
 @dataclass(frozen=True, slots=True)
 class ActionSpec:
-    id: str                      # §6.1: slurm.cancel slurm.hold slurm.release slurm.requeue
+    id: str                      # "<kind>.<verb>"; the cancel key runs task.terminate or the first "….cancel"
+                                 # §6.1: slurm.cancel slurm.hold slurm.release slurm.requeue
                                  #       task.terminate task.interrupt task.kill
     label: str                   # "Cancel job"
     mutating: bool               # disabled under --readonly
@@ -154,6 +155,8 @@ class AttachPlan:                        # one Attach sample (§7.16), executed 
 
 class SchedulerCollector(Collector):
     role: ClassVar[Role] = Role.SCHEDULER
+    job_section: ClassVar[str] = ""      # the section whose rows actions act on: while it fails they are refused as stale
+    wake_groups: ClassVar[frozenset[str]] = frozenset()     # cadence groups to refresh right after an action
 
     # ---- Attach (§7.16). Not abstract: the defaults mean "this scheduler cannot attach" (workstations, third-party
     # collectors). Core calls these only on the scheduler of the job's host; all three are sans-IO.

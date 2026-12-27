@@ -13,7 +13,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from runfleet.models import Capabilities, Job, JobDetail, JobState, StateGroup
+from runfleet.models import Capabilities, Job, JobDetail, JobKind, JobState, StateGroup
 from runfleet.util import platform
 
 EXIT_PATTERN = re.compile(r"Traceback \(most recent call last\)|CUDA out of memory|OutOfMemoryError|MemoryError|"
@@ -195,7 +195,8 @@ def cause_of(job: Job, detail: JobDetail | None = None, lines: Iterable[str] = (
                      _first(text, _NODE_FAIL_LINE, limit))
     if st is JobState.CANCELLED:
         by = job.raw.get("cancelled_by_uid")
-        return Cause("CANCELLED", "cancelled with scancel" + (f" (by uid {by})" if by else ""))
+        return Cause("CANCELLED", ("cancelled with scancel" if job.kind is JobKind.SLURM else "cancelled")
+                     + (f" (by uid {by})" if by else ""))
     for name, rx, advice in CAUSE_RULES:
         hit = _first(text, rx, limit)
         if hit is not None:

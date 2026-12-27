@@ -100,6 +100,8 @@ def parse_exitscan(text: str) -> dict[str, str]:
 
 class ProcessCollector(SchedulerCollector):
     name = "process"
+    job_section = "process.ps"
+    wake_groups = frozenset({"process.ps"})
 
     def __init__(self, host: HostConfig) -> None:
         super().__init__(host)

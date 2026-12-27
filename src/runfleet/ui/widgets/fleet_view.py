@@ -26,13 +26,14 @@ from textual.widget import Widget
 from textual.widgets import DataTable, Static
 
 from runfleet.core.store import HostState
+from runfleet.config import BUILTIN_BACKENDS
 from runfleet.errors import ConfigError
 from runfleet.models import ConnState, JobKind, StateGroup
 from runfleet.ui import fleet_layout, keymap, render, theme
 from runfleet.ui.fleet_layout import CARDS_MIN_WIDTH, HighWater, Ranked, columns_for, inner_width
 from runfleet.ui.widgets.fleet_panel import FleetPanel, panel_body
 from runfleet.ui.widgets.job_table import ClickTable
-from runfleet.ui.widgets.host_card import HostCard, card_body, card_title, is_cluster, old_reading
+from runfleet.ui.widgets.host_card import HostCard, card_body, card_title, is_cluster, kind_label, old_reading
 from runfleet.ui.query import ended_at
 from runfleet.util import humanize
 
@@ -829,7 +830,8 @@ def host_row(state: HostState, index: int, now: Any, thresholds: tuple[float, fl
     marker = Text("!" if st.state is ConnState.DEGRADED else "~" if stale else "",
                   style=theme.warn() if st.state is ConnState.DEGRADED else theme.dim())
     name = Text(st.name, style=f"bold {theme.host_color(state.config, index - 1)}" + (" underline" if scoped else ""))
-    kind = Text("slurm" if cluster else "ws" if snap is not None else "?", style=theme.muted())
+    kind = Text("slurm" if cluster else kind_label(state)[:5] if state.config.backend not in BUILTIN_BACKENDS
+                else "ws" if snap is not None else "?", style=theme.muted())
     short = _SHORT_STATE.get(st.state)        # the STATE column is 8 cells
     state_text = (Text(f"{theme.CONN_GLYPH[st.state]} {short}", style=theme.conn_style(st.state)) if short
                   else render.conn_text(st.state))
@@ -852,8 +854,9 @@ def host_row(state: HostState, index: int, now: Any, thresholds: tuple[float, fl
                 mean = sum((u.util_mean_pct or 0) * u.n_gpus for u in us) / total
                 util = render.gpu_bar(mean, 11, thresholds) + Text(humanize.pct(mean, width=5))
         else:
-            tasks = [j for j in mine if j.kind is JobKind.TASK and j.state.group is StateGroup.ACTIVE]
-            jobs = Text(f"{len(tasks)} task{'s' if len(tasks) != 1 else ''}")
+            tasks = [j for j in mine if j.kind is not JobKind.SLURM and j.state.group is StateGroup.ACTIVE]
+            waiting = sum(j.kind is JobKind.QUEUE and j.state.group is StateGroup.QUEUED for j in mine)
+            jobs = Text(f"R{len(tasks)} PD{waiting}" if waiting else f"{len(tasks)} task{'s' if len(tasks) != 1 else ''}")
             old = [g for g in snap.gpus if old_reading(state, g, now)]     # a hung nvidia-smi: never free
             busy = [g for g in snap.gpus if render.gpu_in_use(g) or g in old]
             gpus = Text(f"{len(busy)}/{len(snap.gpus)}" + ("~" if old else ""), style=theme.dim() if old else "")

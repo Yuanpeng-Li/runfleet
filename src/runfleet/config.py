@@ -9,6 +9,7 @@ import re
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, Literal
 
@@ -57,7 +58,7 @@ class HostConfig:
     name: str
     ssh: str                         # alias, or "local"
     enabled: bool = True
-    backend: Literal["auto", "slurm", "workstation"] = "auto"
+    backend: str = "auto"            # "auto", "slurm", "workstation" or the name of a scheduler plugin (§3.6)
     color: str | None = None
     group: str = ""
     mux: Literal["auto", "user", "managed", "off", "session"] = "auto"
@@ -237,6 +238,21 @@ def _choice(*choices: str) -> Reader:
     return read
 
 
+COLLECTOR_GROUP = "runfleet.collectors"        # entry-point group of collector plugins (backends/registry.py)
+BUILTIN_BACKENDS = ("auto", "slurm", "workstation")
+
+
+def _backend(value: object, key: str) -> str:
+    """A built-in backend or an installed scheduler plugin, by name (nothing is imported to check it)."""
+    if value in BUILTIN_BACKENDS:
+        return str(value)
+    plugins = sorted({ep.name for ep in entry_points(group=COLLECTOR_GROUP)})
+    if value not in plugins:
+        raise ConfigError(key, f"expected one of {', '.join((*BUILTIN_BACKENDS, *plugins))}, got {_show(value)}"
+                               + ("" if plugins else " (no scheduler plugin is installed)"))
+    return str(value)
+
+
 def _str_list(item: Callable[[str, str], str] | None = None) -> Reader:
     def read(value: object, key: str) -> tuple[str, ...]:
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -331,7 +347,7 @@ WORKSTATION_SCHEMA: Mapping[str, Reader] = {
 }
 HOST_SCHEMA: Mapping[str, Reader] = {
     "name": _host_name,                                 # type: ignore[dict-item]
-    "ssh": _str, "enabled": _bool, "backend": _choice("auto", "slurm", "workstation"), "color": _opt_str,
+    "ssh": _str, "enabled": _bool, "backend": _backend, "color": _opt_str,
     "group": _str, "mux": _choice("auto", "user", "managed", "off", "session"), "connect_timeout": parse_duration,
     "ssh_options": _str_list(_matching(_SSH_OPTION_RE, "ssh option (expected Key=Value)")),
     "remote_shell": _choice("sh", "login"), "forward_agent": _bool,

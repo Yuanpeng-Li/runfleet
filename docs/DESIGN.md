@@ -556,6 +556,7 @@ class HostStatus:
 class JobKind(StrEnum):
     SLURM = "slurm"
     TASK = "task"                # workstation process tree
+    QUEUE = "queue"              # entry of a local job queue (a plugin scheduler, `backend = "<its name>"`)
 
 class StateGroup(StrEnum):
     QUEUED = "queued"
@@ -785,7 +786,7 @@ class Job:
     gpu: JobGpuUsage | None = None
     hints: tuple[str, ...] = ()          # "log idle 47m", "GPU idle 20m", "will never run: dependency failed"
     is_mine: bool = True
-    source: Literal["squeue", "sacct", "vanished", "ps", "cache", "demo"] = "squeue"
+    source: Literal["squeue", "sacct", "vanished", "ps", "queue", "cache", "demo"] = "squeue"
     observed_at: datetime | None = None
     raw: Mapping[str, str] = field(default_factory=dict)   # every raw field (detail "Raw" tab)
     priority: PendingPriority | None = None  # own pending Slurm jobs: priority evidence (§5.2.10); else None
@@ -1419,6 +1420,8 @@ class AttachPlan:                        # one Attach sample (§7.16), executed 
 
 class SchedulerCollector(Collector):
     role: ClassVar[Role] = Role.SCHEDULER
+    job_section: ClassVar[str] = ""      # the section whose rows actions act on: while it fails they are refused as stale
+    wake_groups: ClassVar[frozenset[str]] = frozenset()     # cadence groups to refresh right after an action
 
     # ---- Attach (§7.16). Not abstract: the defaults mean "this scheduler cannot attach" (workstations, third-party
     # collectors). Core calls these only on the scheduler of the job's host; all three are sans-IO.
@@ -1497,7 +1500,10 @@ class SchedulerCollector(Collector):
 
 Registration (`backends/registry.py`): `BUILTIN: dict[str, type[Collector]] = {"slurm": SlurmCollector, "process":
 ProcessCollector, "nvidia": NvidiaMonitor, "procfs": ProcfsMonitor}`; third-party collectors via
-`importlib.metadata.entry_points(group="runfleet.collectors")`. A new scheduler (PBS, LSF, k8s) is one
+`importlib.metadata.entry_points(group="runfleet.collectors")`. A scheduler plugin runs on the hosts whose config names
+it (`backend = "pbs"` → profile `pbs` + `nvidia` when present + `procfs`); it is never chosen by `auto`. A local queue
+returns `JobKind.QUEUE` jobs and is shown like a workstation, waiting entries included. The cancel key runs the action
+whose id ends in `.cancel`. A new scheduler (PBS, LSF, k8s) is one
 `SchedulerCollector` subclass + parsers + `applicable` — no change to core or UI, which render `Job`/`ActionSpec`
 generically.
 
@@ -1551,7 +1557,7 @@ class HostConfig:
     name: str
     ssh: str                         # alias, or "local"
     enabled: bool = True
-    backend: Literal["auto", "slurm", "workstation"] = "auto"
+    backend: str = "auto"            # "auto", "slurm", "workstation" or the name of a scheduler plugin (§3.6)
     color: str | None = None
     group: str = ""
     mux: Literal["auto", "user", "managed", "off", "session"] = "auto"

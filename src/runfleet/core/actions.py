@@ -27,14 +27,6 @@ log = logging.getLogger("runfleet.core.actions")
 
 READONLY_REASON = "read-only mode"
 ACTION_LOG_SIZE = 200
-# Cadence groups to refresh after an action, per scheduler collector (§6.3 step 5).
-WAKE_GROUPS: Mapping[str, frozenset[str]] = {
-    "slurm": frozenset({"slurm.jobs", "slurm.history"}),
-    "process": frozenset({"process.ps"}),
-}
-# The section whose rows actions act on, per scheduler collector: other sections answering keeps the host's last_ok
-# fresh while this one fails, and its rows are then only as fresh as its own last success.
-JOB_SECTIONS: Mapping[str, str] = {"slurm": "slurm.squeue", "process": "process.ps"}
 _STATE_LABEL: Mapping[ConnState, str] = {
     ConnState.NEW: "not connected yet", ConnState.CONNECTING: "connecting", ConnState.RETRYING: "retrying",
     ConnState.UNREACHABLE: "unreachable", ConnState.NEEDS_AUTH: "needs auth", ConnState.HOSTKEY: "host key problem",
@@ -82,7 +74,9 @@ class ActionService:
             age = (now - hs.status.last_ok).total_seconds() if hs.status.last_ok else 0.0
             return f"data is {short_age(age)} old — refresh first"
         sched = self._scheduler_for(host)
-        sec = hs.status.sections.get(JOB_SECTIONS.get(sched.name, "")) if sched is not None else None
+        # Other sections answering keeps the host's last_ok fresh while the one with the jobs fails: its rows are then
+        # only as fresh as its own last success.
+        sec = hs.status.sections.get(sched.job_section) if sched is not None else None
         if sec is not None and not sec.ok:
             sec_age = (now - sec.last_ok).total_seconds() if sec.last_ok else None
             if sec_age is None or sec_age > 2 * (hs.status.tick_interval or 0.0) + 5.0:
@@ -168,8 +162,7 @@ class ActionService:
         results = [r for batch in batches for r in batch]
         for host in dict.fromkeys(p.host for p in plans):
             sched = self._scheduler_for(host)
-            groups = WAKE_GROUPS.get(sched.name if sched is not None else "", frozenset())
-            self._wake(host, groups)
+            self._wake(host, sched.wake_groups if sched is not None else frozenset())      # §6.3 step 5
         return results
 
     async def _execute_one(self, plan: ActionPlan) -> list[ActionResult]:

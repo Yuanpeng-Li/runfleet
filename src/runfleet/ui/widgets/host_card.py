@@ -21,6 +21,7 @@ from typing import Any
 from rich.text import Text
 from textual import events
 
+from runfleet.config import BUILTIN_BACKENDS
 from runfleet.core.store import HostState
 from runfleet.models import ConnState, ErrorKind, HostSnapshot, HostStatus, Job, JobKey, JobKind, StateGroup
 from runfleet.ui import fleet_layout, render, theme
@@ -49,7 +50,7 @@ def kind_label(state: HostState) -> str:
         return "…" if state.status.state in (ConnState.NEW, ConnState.CONNECTING) else ""
     if is_cluster(state):
         return f"slurm {snap.caps.slurm_version}" if snap.caps.slurm_version else "slurm"
-    return "workstation"
+    return state.config.backend if state.config.backend not in BUILTIN_BACKENDS else "workstation"
 
 
 def card_title(state: HostState, index: int, now: datetime, *, width: int = 58) -> Text:
@@ -330,17 +331,19 @@ def host_line(snap: HostSnapshot, width: int, mem_t: tuple[float, float]) -> Tex
 
 
 def tasks_line(snap: HostSnapshot, width: int) -> Text:
-    tasks = [j for j in snap.jobs.values() if j.kind is JobKind.TASK and j.state.group is StateGroup.ACTIVE]
+    tasks = [j for j in snap.jobs.values() if j.kind is not JobKind.SLURM and j.state.group is StateGroup.ACTIVE]
+    waiting = sum(j.kind is JobKind.QUEUE and j.state.group is StateGroup.QUEUED for j in snap.jobs.values())
     mine = [j for j in tasks if j.is_mine]
     others = [j for j in tasks if not j.is_mine]
-    out = Text("tasks  ", style=theme.muted())
+    queue = waiting or any(j.kind is JobKind.QUEUE for j in snap.jobs.values())
+    out = Text("queue  " if queue else "tasks  ", style=theme.muted())
     out.append(f"mine {len(mine)}", style="bold" if mine else theme.dim())
     if mine:
         labels = ", ".join(j.name.split(" (")[0] for j in mine[:2])
         gpus = sum(j.alloc.gpus for j in mine)
         out.append(f" ({labels}{'…' if len(mine) > 2 else ''}, {gpus} GPU{'s' if gpus != 1 else ''})",
                    style=theme.muted())
-    out.append(f" · others {len(others)}", style=theme.muted())
+    out.append(f" · waiting {waiting}" if queue else f" · others {len(others)}", style=theme.muted())
     return render.fit(out, width)
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from runfleet import config
 from runfleet.backends import registry
 from runfleet.backends.base import Collector
 from runfleet.backends.common.nvidia import NvidiaMonitor
@@ -14,7 +15,7 @@ from runfleet.backends.common.procfs import ProcfsMonitor
 from runfleet.backends.detect import build_capabilities, choose_profile, detect_sections, parse_tz
 from runfleet.backends.process.collector import ProcessCollector
 from runfleet.backends.slurm.collector import SlurmCollector
-from runfleet.errors import RunFleetError
+from runfleet.errors import ConfigError, RunFleetError
 from runfleet.models import DETECT_REV
 from runfleet.probe.section import SectionResult
 from tests.backends.factories import NOW, caps, fixture_result, host_config, result
@@ -200,6 +201,20 @@ def test_choose_profile_rules() -> None:
     assert not ProcessCollector.applicable(caps("k2", tools=slurm_tools), host_config("k2"))
     assert NvidiaMonitor.applicable(caps("lynx"), host_config("lynx"))
     assert ProcfsMonitor.applicable(caps("lynx"), host_config("lynx"))
+
+
+def test_scheduler_plugin_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    eps = [_EP("pbs", PbsCollector), _EP("mon", NvidiaMonitor)]
+    for module in (registry, config):
+        monkeypatch.setattr(module, "entry_points", lambda group: eps)
+    cfg, _ = config.parse_config({"host": [{"name": "lynx", "backend": "pbs"}]})
+    host = cfg.hosts[0]
+    detected = {"detect.id": id_result("me"), "detect.tools": result("detect.tools", "ps\nnvidia-smi")}
+    assert build_capabilities(detected, host, NOW, registry.collectors()).profile == ("pbs", "nvidia", "procfs")
+    with pytest.raises(ConfigError, match="workstation, mon, pbs"):          # a typo is still an error at once
+        config.parse_config({"host": [{"name": "lynx", "backend": "pbz"}]})
+    with pytest.raises(RunFleetError, match="not an installed scheduler plugin"):     # failed to load, or a monitor
+        build_capabilities(detected, host, NOW, registry.BUILTIN)
 
 
 def test_parse_tz() -> None:

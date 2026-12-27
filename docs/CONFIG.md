@@ -172,7 +172,7 @@ The order of `[[host]]` tables is the order of the cards and the scope keys `1`�
 | `name` | string | required | unique, `[A-Za-z0-9_.-]+`; shown everywhere. On Windows not a device name (`con`, `nul`, `aux`, `prn`, `com1`…, `lpt1`…) and no trailing dot: it becomes a file name |
 | `ssh` | string | `name` | the ssh alias (anything `ssh` accepts), or `"local"` for this machine |
 | `enabled` | bool | `true` | `false` keeps the host listed but not polled (`t` toggles at runtime) |
-| `backend` | `auto` \| `slurm` \| `workstation` | `auto` | `auto` detects: `squeue` + `sinfo` → Slurm; `nvidia-smi` → GPU workstation; otherwise a CPU workstation |
+| `backend` | `auto` \| `slurm` \| `workstation` \| a plugin's name | `auto` | `auto` detects: `squeue` + `sinfo` → Slurm; `nvidia-smi` → GPU workstation; otherwise a CPU workstation. An installed scheduler plugin is used only when named here |
 | `color` | string | palette | host colour in tables |
 | `group` | string | `""` | label shown on cards (`"clusters"`, `"workstations"`) |
 | `mux` | `auto` \| `user` \| `managed` \| `off` \| `session` | `auto` | ssh connection sharing, see below |

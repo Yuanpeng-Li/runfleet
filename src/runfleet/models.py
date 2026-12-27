@@ -146,6 +146,7 @@ class HostStatus:
 class JobKind(StrEnum):
     SLURM = "slurm"
     TASK = "task"                # workstation process tree
+    QUEUE = "queue"              # entry of a local job queue (a plugin scheduler, `backend = "<its name>"`)
 
 class StateGroup(StrEnum):
     QUEUED = "queued"
@@ -378,7 +379,7 @@ class Job:
     gpu: JobGpuUsage | None = None
     hints: tuple[str, ...] = ()          # "log idle 47m", "GPU idle 20m", "will never run: dependency failed"
     is_mine: bool = True
-    source: Literal["squeue", "sacct", "vanished", "ps", "cache", "demo"] = "squeue"
+    source: Literal["squeue", "sacct", "vanished", "ps", "queue", "cache", "demo"] = "squeue"
     observed_at: datetime | None = None
     raw: Mapping[str, str] = field(default_factory=dict)   # every raw field (detail "Raw" tab)
     priority: PendingPriority | None = None  # own pending Slurm jobs: priority evidence (§5.2.10); else None

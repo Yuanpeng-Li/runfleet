@@ -10,10 +10,11 @@ from runfleet.backends.common.nvidia import NvidiaMonitor
 from runfleet.backends.common.procfs import ProcfsMonitor
 from runfleet.backends.process.collector import ProcessCollector
 from runfleet.backends.slurm.collector import SlurmCollector
+from runfleet.config import COLLECTOR_GROUP
 
 log = logging.getLogger("runfleet.backends.registry")
 
-ENTRY_POINT_GROUP = "runfleet.collectors"
+ENTRY_POINT_GROUP = COLLECTOR_GROUP
 
 BUILTIN: dict[str, type[Collector]] = {"slurm": SlurmCollector, "process": ProcessCollector, "nvidia": NvidiaMonitor,
                                        "procfs": ProcfsMonitor}

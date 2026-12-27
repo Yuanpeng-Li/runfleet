@@ -1098,15 +1098,15 @@ class RunFleetApp(App[None]):
             self.toast("read-only mode — actions are disabled", severity="warning")
             return
         jobs = [j for j in (self.store.job(k) for k in keys) if j is not None]
-        action_id = "task.terminate" if jobs and all(j.kind is JobKind.TASK for j in jobs) else "slurm.cancel"
-        spec = next((s for s in self.service.actions_for(keys) if s.id == action_id), None)
+        suffix = "task.terminate" if jobs and all(j.kind is JobKind.TASK for j in jobs) else ".cancel"
+        spec = next((s for s in self.service.actions_for(keys) if s.id.endswith(suffix)), None)
         if spec is None:
             self.toast("cancel / terminate does not apply here", severity="warning")
             return
         if spec.disabled_reason:
             self.toast(f"{spec.label}: {spec.disabled_reason}", severity="warning")
             return
-        self.start_action(action_id, keys)
+        self.start_action(spec.id, keys)
 
     def start_action(self, action_id: str, keys: Sequence[JobKey]) -> None:
         from runfleet.ui.screens.confirm import ConfirmScreen, dropped_targets

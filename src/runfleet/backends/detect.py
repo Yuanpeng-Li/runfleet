@@ -8,8 +8,8 @@ import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
-from runfleet.backends.base import Collector
-from runfleet.config import HostConfig
+from runfleet.backends.base import Collector, SchedulerCollector
+from runfleet.config import BUILTIN_BACKENDS, HostConfig
 from runfleet.errors import RunFleetError
 from runfleet.models import DETECT_REV, Capabilities
 from runfleet.probe.section import Section, SectionResult
@@ -106,6 +106,10 @@ def build_capabilities(results: Mapping[str, SectionResult], host: HostConfig, n
                         clock_skew=timedelta(seconds=epoch - now.timestamp()), tools=tools, detect_rev=DETECT_REV)
     caps = dataclasses.replace(caps, **fields)  # type: ignore[arg-type]  # values are checked per field below
     _check_types(caps)
+    if host.backend not in BUILTIN_BACKENDS:
+        plugin = collectors.get(host.backend)
+        if plugin is None or not issubclass(plugin, SchedulerCollector):
+            raise RunFleetError(f"backend {host.backend!r} is not an installed scheduler plugin")
     return dataclasses.replace(caps, profile=choose_profile(caps, host))
 
 
@@ -124,11 +128,14 @@ def _check_types(caps: Capabilities) -> None:
 
 def choose_profile(caps: Capabilities, host: HostConfig) -> tuple[str, ...]:
     """§5.1: Slurm (`backend = "slurm"`, or auto with squeue + sinfo) → slurm + procfs (+ nvidia on a GPU login node);
-    workstation (`backend = "workstation"`, or auto with nvidia-smi) → process + nvidia + procfs; else a CPU-only box →
+    a scheduler plugin named by `backend` → that plugin + procfs (+ nvidia); workstation (`backend = "workstation"`, or
+    auto with nvidia-smi) → process + nvidia + procfs; else a CPU-only box →
     process + procfs."""
     nvidia = "nvidia-smi" in caps.tools
     if host.backend == "slurm" or (host.backend == "auto" and {"squeue", "sinfo"} <= caps.tools):
         return ("slurm", "procfs", "nvidia") if nvidia else ("slurm", "procfs")
+    if host.backend not in BUILTIN_BACKENDS:
+        return (host.backend, "nvidia", "procfs") if nvidia else (host.backend, "procfs")
     if host.backend == "workstation":
         return ("process", "nvidia", "procfs") if nvidia else ("process", "procfs")
     if nvidia:

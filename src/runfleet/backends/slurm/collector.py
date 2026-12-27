@@ -118,6 +118,8 @@ class _ReportPlan:
 
 class SlurmCollector(SchedulerCollector):
     name = "slurm"
+    job_section = "slurm.squeue"
+    wake_groups = frozenset({"slurm.jobs", "slurm.history"})
 
     def __init__(self, host: HostConfig) -> None:
         super().__init__(host)

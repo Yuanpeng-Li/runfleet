@@ -13,7 +13,7 @@ import pytest
 from rich.cells import cell_len
 
 from runfleet.core.events import JobEvent
-from runfleet.models import (GPU, ConnState, ErrorKind, GPUProcess, GresCount, HostError, JobKey, JobState, Node, PartitionSummary,
+from runfleet.models import (GPU, ConnState, ErrorKind, GPUProcess, GresCount, HostError, Job, JobKey, JobKind, JobState, Node, PartitionSummary,
                              SectionStatus)
 from runfleet.ui import fleet_layout as fl
 from runfleet.ui.fleet_layout import NO_DATA, HighWater, Shape, plan
@@ -211,6 +211,16 @@ def test_rank_ws() -> None:
     got = [(r.rank, r.job.job_id_raw, r.group) for r in fl.rank_ws(jobs, T0, DAY)]
     assert got == [(0, "3", "failed"), (0, "1", "failed"), (1, "5", "running"), (2, "6", "running"),
                    (2, "7", "running"), (3, "8", "others"), (4, "4", "failed")]
+
+
+def test_rank_ws_lists_a_local_queue() -> None:
+    def entry(n: int, state: JobState) -> Job:
+        return Job(key=JobKey("box", str(n)), kind=JobKind.QUEUE, name="sim", user="me", state=state,
+                   raw_state=state.name, job_id_raw=str(n), source="queue")
+
+    jobs = [entry(3, JobState.PENDING), entry(2, JobState.RUNNING), entry(1, JobState.COMPLETED)]
+    assert [(r.rank, r.job.job_id_raw, r.group) for r in fl.rank_ws(jobs, T0, DAY)] == [
+        (2, "2", "running"), (5, "3", "pending")]
 
 
 def test_select_groups_and_array_collapse() -> None:
