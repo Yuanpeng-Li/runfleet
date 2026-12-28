@@ -313,7 +313,8 @@ def host_view(cfg: HostConfig, rows: CacheRows, now: datetime, *, lock_base: Pat
         problems.append(Problem(ProblemCode.CONFIG_MISMATCH, host=name))
     else:
         snapshot = _snapshot(snap_row[1]) if snap_row is not None else None
-        ended = _jobs(rows.ended.get(name, ()))
+        if cfg.accepts_profile(("process",)):
+            ended = _jobs(rows.ended.get(name, ()))
         st = rows.status.get(name)
         if st is not None:
             with contextlib.suppress(ValueError):
@@ -326,8 +327,12 @@ def host_view(cfg: HostConfig, rows: CacheRows, now: datetime, *, lock_base: Pat
             profile = snapshot.caps.profile
         else:
             profile = rows.profiles.get(name)
-        reports = _reports(rows.reports.get(name, {}))
-        caps_at = rows.caps_at.get(name)
+        if cfg.accepts_profile(profile or ()):
+            reports = _reports(rows.reports.get(name, {}))
+            caps_at = rows.caps_at.get(name)
+        else:
+            # A backend switch needs a new poll even when the previous scheduler just answered.
+            snapshot, health, profile = None, None, None
     kind = decide_kind(profile, cfg.backend)
     view = HostView(name=name, kind=kind, enabled=cfg.enabled, state=state, state_since=since,
                     error_kind=error_kind, snapshot=snapshot, health=health, ended_tasks=ended,

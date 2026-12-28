@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from runfleet import config
 from runfleet.backends import registry
 from runfleet.backends.base import Collector
 from runfleet.backends.common.nvidia import NvidiaMonitor
@@ -14,9 +15,9 @@ from runfleet.backends.common.procfs import ProcfsMonitor
 from runfleet.backends.detect import build_capabilities, choose_profile, detect_sections, parse_tz
 from runfleet.backends.process.collector import ProcessCollector
 from runfleet.backends.slurm.collector import SlurmCollector
-from runfleet.errors import RunFleetError
+from runfleet.errors import ConfigError, RunFleetError
 from runfleet.models import DETECT_REV
-from runfleet.probe.section import SectionResult
+from runfleet.probe.section import Section, SectionResult
 from tests.backends.factories import NOW, caps, fixture_result, host_config, result
 from tests.conftest import sample
 
@@ -55,6 +56,14 @@ class _EP:
 
 class PbsCollector(ProcessCollector):
     name = "pbs"
+
+    @classmethod
+    def capability_sections(cls, host: config.HostConfig) -> list[Section]:
+        return [Section("pbs.info", "qstat --version")]
+
+    @classmethod
+    def ingest_capabilities(cls, results: Any) -> dict[str, object]:
+        return {"cluster_name": "pbs-cluster"}
 
 
 def test_entry_points_and_broken_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,8 +169,11 @@ class _WrongCharges(ProcessCollector):
 
 
 def test_check_types_rejects_wrong_charging_rules() -> None:
+    detected = {"detect.id": id_result("x")}
+    collectors = {"wrong": _WrongCharges}
+    assert build_capabilities(detected, host_config("k2"), NOW, collectors).partition_charges == ()
     with pytest.raises(RunFleetError, match="partition_charges"):
-        build_capabilities({"detect.id": id_result("x")}, host_config("k2"), NOW, {"wrong": _WrongCharges})
+        build_capabilities(detected, host_config("k2", backend="wrong"), NOW, collectors)
 
 
 def test_workstation_capabilities() -> None:
@@ -200,6 +212,34 @@ def test_choose_profile_rules() -> None:
     assert not ProcessCollector.applicable(caps("k2", tools=slurm_tools), host_config("k2"))
     assert NvidiaMonitor.applicable(caps("lynx"), host_config("lynx"))
     assert ProcfsMonitor.applicable(caps("lynx"), host_config("lynx"))
+
+
+def test_scheduler_plugin_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Monitor(NvidiaMonitor):
+        name = "mon"
+
+    eps = [_EP("pbs", PbsCollector), _EP("mon", Monitor)]
+    for module in (registry, config):
+        monkeypatch.setattr(module, "entry_points", lambda group: eps)
+    cfg, _ = config.parse_config({"host": [{"name": "lynx", "backend": "pbs"}]})
+    host = cfg.hosts[0]
+    detected = {"detect.id": id_result("me"), "detect.tools": result("detect.tools", "ps\nnvidia-smi")}
+    reg = registry.collectors()
+    assert reg["mon"] is Monitor
+    assert "pbs.info" in {s.name for s in detect_sections(host, reg)}
+    selected = build_capabilities(detected, host, NOW, reg)
+    assert selected.profile == ("pbs", "nvidia", "procfs") and selected.cluster_name == "pbs-cluster"
+    assert build_capabilities({"detect.id": id_result("me")}, host, NOW, reg).profile == ("pbs", "procfs")
+    for backend in ("auto", "slurm", "workstation"):
+        other = config.HostConfig("lynx", "lynx", backend=backend)
+        assert "pbs.info" not in {s.name for s in detect_sections(other, reg)}
+        assert build_capabilities(detected, other, NOW, reg) == build_capabilities(detected, other, NOW, registry.BUILTIN)
+    with pytest.raises(ConfigError, match="workstation, mon, pbs"):          # a typo is still an error at once
+        config.parse_config({"host": [{"name": "lynx", "backend": "pbz"}]})
+    with pytest.raises(RunFleetError, match="not an installed scheduler plugin"):
+        build_capabilities(detected, host, NOW, registry.BUILTIN)
+    with pytest.raises(RunFleetError, match="not an installed scheduler plugin"):
+        build_capabilities(detected, config.HostConfig("lynx", "lynx", backend="mon"), NOW, reg)
 
 
 def test_parse_tz() -> None:

@@ -10,13 +10,12 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from runfleet.models import AccountReport, ConnState, HostSnapshot, Job
+from runfleet.models import BUILTIN_JOB_SECTIONS, AccountReport, ConnState, HostSnapshot, Job
 
-# Probe sections whose last success dates one kind of data (HostHealth.data_at). Jobs: the listing that would show a
-# job (`wait.JOB_SECTIONS`); history: accounting; nodes: partitions / free GPUs (sinfo) or workstation GPUs — each
-# dated by its own section (NODE_FIELDS): a Slurm host's nodes data is its partitions, never its login-node GPUs.
+# HostHealth.data_at uses the scheduler's job_section for jobs when available. Each kind of node data has
+# its own section (NODE_FIELDS) so a login node's GPU sample cannot date a cluster's partitions.
 SECTION_GROUPS: Mapping[str, tuple[str, ...]] = {
-    "jobs": ("slurm.squeue", "process.ps"),
+    "jobs": BUILTIN_JOB_SECTIONS,
     "history": ("slurm.sacct",),
     "nodes": ("slurm.sinfo", "nvidia.gpu"),
     "metrics": ("procfs.host",),
@@ -115,12 +114,18 @@ class HostHealth:
     controller_slowdown: float
     tick_interval: float | None
     sections: Mapping[str, SectionHealth] = field(default_factory=dict)
+    job_section: str = ""
+
+    def section_names(self, group: str) -> tuple[str, ...]:
+        if group == "jobs" and self.job_section:
+            return (self.job_section,)
+        return SECTION_GROUPS.get(group, ())
 
     def data_at(self, group: str) -> datetime | None:
         """Newest success among the group's sections (SECTION_GROUPS); None = never / not this backend. "nodes":
         the main node data's own section only (:func:`node_field`: slurm.sinfo on a Slurm host — a working
         login-node nvidia-smi never dates carried-over partitions —, nvidia.gpu on a workstation)."""
-        names = (NODE_FIELDS[node_field(self.sections)],) if group == "nodes" else SECTION_GROUPS.get(group, ())
+        names = (NODE_FIELDS[node_field(self.sections)],) if group == "nodes" else self.section_names(group)
         oks = [s.last_ok for n in names if (s := self.sections.get(n)) and s.last_ok]
         return max(oks) if oks else None
 
@@ -158,7 +163,8 @@ class HostView:
             at = self.health.data_at(group)
             if at is not None:
                 return at
-            if any(n in self.health.sections for n in SECTION_GROUPS.get(group, ())):
+            if (group == "jobs" and self.health.job_section) or any(
+                    n in self.health.sections for n in self.health.section_names(group)):
                 return None                    # the section exists but never succeeded
         if group == "jobs" and self.snapshot is not None:
             return self.snapshot.taken_at

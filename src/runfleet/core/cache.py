@@ -94,6 +94,7 @@ def health_json(status: HostStatus, *, dest_hash: str, remote_user: str | None) 
         "mux": status.mux, "last_ok": _iso(status.last_ok), "latency_s": status.latency_s,
         "consecutive_failures": status.consecutive_failures, "controller_slowdown": status.controller_slowdown,
         "tick_interval": status.tick_interval,
+        **({"job_section": status.job_section} if status.job_section else {}),
         "sections": {name: {"ok": sec.ok, "outcome": sec.outcome, "last_ok": _iso(sec.last_ok),
                             "error_kind": sec.error.kind.value if sec.error is not None else None}
                      for name, sec in status.sections.items()},
@@ -131,6 +132,9 @@ def health_from_json(data: Any, at: datetime) -> HostHealth | None:
         if not isinstance(data, Mapping) or data.get("v") != HEALTH_V:
             return None
         dest = data.get("dest_hash")
+        job_section = data.get("job_section", "")
+        if not isinstance(job_section, str):
+            return None
         if dest is not None and not isinstance(dest, str):    # a bad identity: unreadable, as strict loading says
             return None
         sections = {
@@ -145,7 +149,7 @@ def health_from_json(data: Any, at: datetime) -> HostHealth | None:
             latency_s=float(latency) if latency is not None else None,
             consecutive_failures=int(data.get("consecutive_failures") or 0),
             controller_slowdown=float(data.get("controller_slowdown") or 1.0),
-            tick_interval=float(tick) if tick is not None else None, sections=sections)
+            tick_interval=float(tick) if tick is not None else None, sections=sections, job_section=job_section)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:    # int(1e309): OverflowError
         log.info("cache: unreadable host health (%s)", e)
         return None

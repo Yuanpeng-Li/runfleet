@@ -43,6 +43,8 @@ def _ok(r: SectionResult | None) -> bool:
 
 class StubSlurm(SchedulerCollector):
     name = "slurm"
+    job_section = "slurm.squeue"
+    wake_groups = frozenset({"slurm.jobs", "slurm.history"})
     ingests: list[tuple[frozenset[str], MonitorView]] = []
 
     def __init__(self, host: HostConfig) -> None:
@@ -291,6 +293,8 @@ class StubNvidia(MonitorCollector):
 class StubProcess(SchedulerCollector):
     """Workstation scheduler: re-annotates MonitorView GPUs on every tick (marks them name="annotated")."""
     name = "process"
+    job_section = "process.ps"
+    wake_groups = frozenset({"process.ps"})
     views: list[MonitorView] = []
 
     def __init__(self, host: HostConfig) -> None:

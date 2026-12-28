@@ -172,7 +172,7 @@ The order of `[[host]]` tables is the order of the cards and the scope keys `1`�
 | `name` | string | required | unique, `[A-Za-z0-9_.-]+`; shown everywhere. On Windows not a device name (`con`, `nul`, `aux`, `prn`, `com1`…, `lpt1`…) and no trailing dot: it becomes a file name |
 | `ssh` | string | `name` | the ssh alias (anything `ssh` accepts), or `"local"` for this machine |
 | `enabled` | bool | `true` | `false` keeps the host listed but not polled (`t` toggles at runtime) |
-| `backend` | `auto` \| `slurm` \| `workstation` | `auto` | `auto` detects: `squeue` + `sinfo` → Slurm; `nvidia-smi` → GPU workstation; otherwise a CPU workstation |
+| `backend` | `auto` \| `slurm` \| `workstation` \| a plugin's name | `auto` | `auto` detects: `squeue` + `sinfo` → Slurm; `nvidia-smi` → GPU workstation; otherwise a CPU workstation. An installed scheduler plugin is used only when named here |
 | `color` | string | palette | host colour in tables |
 | `group` | string | `""` | label shown on cards (`"clusters"`, `"workstations"`) |
 | `mux` | `auto` \| `user` \| `managed` \| `off` \| `session` | `auto` | ssh connection sharing, see below |
@@ -180,6 +180,19 @@ The order of `[[host]]` tables is the order of the cards and the scope keys `1`�
 | `ssh_options` | list of strings | `[]` | extra `-o Key=Value` for background probes and log streams (not for interactive sessions) |
 | `remote_shell` | `sh` \| `login` | `sh` | `login` runs the probe through `bash -l` for sites whose tools need a login profile |
 | `forward_agent` | bool | `false` | `-A` for interactive shells only |
+
+Install a scheduler plugin in the same Python environment as RunFleet and set `backend` to its
+`runfleet.collectors` entry point name. For example, a plugin registered as `pueue` can monitor the queue
+on a workstation with this configuration.
+
+```toml
+[[host]]
+name = "labstation"
+backend = "pueue"
+```
+
+Run `runfleet doctor labstation` to check the selected profile. Switching back to `backend = "auto"`
+restores built-in detection, even when RunFleet has cached the plugin's profile.
 
 Slurm keys may be written flat in a `[[host]]` table and override `[defaults.slurm]` for that host:
 

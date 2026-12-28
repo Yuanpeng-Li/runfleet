@@ -693,10 +693,10 @@ def ws_failed(job: Job) -> bool:
 
 def rank_ws(jobs: Iterable[Job], now: datetime, window: float) -> RankedList:
     """Workstation tasks: 0 fresh failures, 1 own running with a warn/red hint, 2 own running (most GPUs first),
-    3 other users' tasks, 4 older failures within ``window``; ties by id."""
+    3 other users' tasks, 4 older failures within ``window``, 5 waiting in a local queue; ties by id."""
     out: list[tuple[tuple[object, ...], Ranked]] = []
     for j in jobs:
-        if j.kind is not JobKind.TASK:
+        if j.kind is JobKind.SLURM:
             continue
         if j.state.is_terminal:
             if not j.is_mine or not ws_failed(j):
@@ -713,6 +713,8 @@ def rank_ws(jobs: Iterable[Job], now: datetime, window: float) -> RankedList:
                 out.append(((1, 0, _id_key(j)), Ranked(1, j, "running")))
             else:
                 out.append(((2, -j.alloc.gpus, _id_key(j)), Ranked(2, j, "running")))
+        elif j.state.group is StateGroup.QUEUED:
+            out.append(((5, 0, _id_key(j)), Ranked(5, j, "pending")))
     out.sort(key=lambda p: p[0])
     return RankedList(r for _k, r in out)
 
@@ -1586,7 +1588,7 @@ def activity_rows(jobs: Iterable[Job], history: Iterable[JobEvent], now: datetim
         assert end is not None
         if j.state is JobState.COMPLETED:
             glyph, summary, bad = GLYPHS["ok"], f"ran {humanize.clock(_ran_s(j))}", False
-        elif j.state in BAD_END or (j.kind is JobKind.TASK and ws_failed(j)):
+        elif j.state in BAD_END or (j.kind is not JobKind.SLURM and ws_failed(j)):
             glyph, summary, bad = GLYPHS["bad"], end_summary(j) or j.state.name.lower(), True
         else:
             glyph, summary, bad = GLYPHS["end"], end_summary(j) or exit_summary(j), False

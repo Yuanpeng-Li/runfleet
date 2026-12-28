@@ -621,6 +621,10 @@ closed. The help overlay searches whatever you type (`?`, `F1` or `esc` close it
 | Interrupt | your workstation tasks | SIGINT to the tree (like Ctrl-C), no escalation |
 | Kill | your workstation tasks | SIGKILL to the tree |
 
+If a [scheduler plugin](CONFIG.md#host) offers a cancel action, `ctrl+k` also works on its queue entries.
+When a selection spans several cancel actions, choose one from the menu first. The confirmation then shows
+which jobs that action covers and which it skips.
+
 Every action opens a confirmation that lists the targets, the jobs that will be skipped and why, and the exact command;
 *Cancel* has the focus, `y` confirms. Marked rows (`space`, `V`) are acted on together, one dialog for all hosts.
 Results appear as a toast and in the palette's *Action log*; every action is also written to `runfleet.log`.

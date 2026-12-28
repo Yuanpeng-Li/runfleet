@@ -422,14 +422,14 @@ def _section_failing(hv: HostView, group: str) -> bool:
     """A section of the group exists and failed its last run (data of that kind is not current)."""
     if hv.health is None:
         return False
-    secs = [hv.health.sections[n] for n in SECTION_GROUPS.get(group, ()) if n in hv.health.sections]
+    secs = [hv.health.sections[n] for n in hv.health.section_names(group) if n in hv.health.sections]
     return any(not s.ok for s in secs)
 
 
 def _section_never_ok(hv: HostView, group: str) -> bool:
     if hv.health is None:
         return False
-    secs = [hv.health.sections[n] for n in SECTION_GROUPS.get(group, ()) if n in hv.health.sections]
+    secs = [hv.health.sections[n] for n in hv.health.section_names(group) if n in hv.health.sections]
     return bool(secs) and all(s.last_ok is None for s in secs)
 
 

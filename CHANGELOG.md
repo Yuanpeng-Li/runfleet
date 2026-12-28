@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Scheduler plugins (entry-point group `runfleet.collectors`) can now be used: name one as a host's `backend`.
+  Jobs of a local queue are shown with the host's GPUs, waiting ones included.
+
 ## [0.10.1] - 2026-12-13
 
 ### Fixed

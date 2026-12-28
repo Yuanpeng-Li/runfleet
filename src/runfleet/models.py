@@ -125,6 +125,9 @@ class HostMetrics:
     uptime_s: float | None
     sampled_at: datetime
 
+BUILTIN_JOB_SECTIONS = ("slurm.squeue", "process.ps")  # fallback for snapshots without a declared job section
+
+
 @dataclass(frozen=True, slots=True)
 class HostStatus:
     name: str
@@ -141,11 +144,17 @@ class HostStatus:
     ssh_log: str | None = None               # `-E` log of master creation / connect, shown in HostErrorScreen
     sections: Mapping[str, SectionStatus] = field(default_factory=dict)
     controller_slowdown: float = 1.0         # busy Slurm controller: the Slurm cadence runs ×2 … ×8 (§5.4); 1 = normal
+    job_section: str = ""                    # the scheduler's listing, independent of GPU and metrics updates
+
+    @property
+    def job_sections(self) -> tuple[str, ...]:
+        return (self.job_section,) if self.job_section else BUILTIN_JOB_SECTIONS
 
 # ---------- jobs ----------
 class JobKind(StrEnum):
     SLURM = "slurm"
     TASK = "task"                # workstation process tree
+    QUEUE = "queue"              # entry of a local job queue (a plugin scheduler, `backend = "<its name>"`)
 
 class StateGroup(StrEnum):
     QUEUED = "queued"
@@ -378,7 +387,7 @@ class Job:
     gpu: JobGpuUsage | None = None
     hints: tuple[str, ...] = ()          # "log idle 47m", "GPU idle 20m", "will never run: dependency failed"
     is_mine: bool = True
-    source: Literal["squeue", "sacct", "vanished", "ps", "cache", "demo"] = "squeue"
+    source: Literal["squeue", "sacct", "vanished", "ps", "queue", "cache", "demo"] = "squeue"
     observed_at: datetime | None = None
     raw: Mapping[str, str] = field(default_factory=dict)   # every raw field (detail "Raw" tab)
     priority: PendingPriority | None = None  # own pending Slurm jobs: priority evidence (§5.2.10); else None

@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 from textual.widgets import Checkbox, DataTable, OptionList, TabbedContent
 
+from runfleet.backends.base import ActionSpec
 from runfleet.core.service import LogUpdate
-from runfleet.models import ConnState, JobKey, JobState
+from runfleet.models import ConnState, JobKey, JobKind, JobState
 from runfleet.ui.app import RunFleetApp
 from runfleet.ui.screens.action_menu import ActionMenuScreen
 from runfleet.ui.screens.confirm import ConfirmScreen
@@ -276,6 +277,34 @@ async def test_cancel_flow_updates_row_and_toasts(make_app: MakeApp) -> None:
         assert svc.store.job(JobKey("k2", "2332861")).state is JobState.CANCELLED
         assert cell(app, key, "state") == "CA"
         assert any("Cancelled 1 job on k2" in m for m in toasts(app))
+
+
+async def test_cancel_shortcut_asks_which_scheduler_before_planning(make_app: MakeApp,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    app, svc = make_app()
+    queue = ActionSpec("queue.cancel", "Cancel job", True, True)
+    slurm = dataclasses.replace(queue, id="slurm.cancel")
+    job = svc.store.job(JobKey("vega", "724479"))
+    assert job is not None
+    svc.put_job(dataclasses.replace(job, kind=JobKind.QUEUE, source="queue"))
+    keys = [job.key]
+    chosen = []
+    monkeypatch.setattr(app, "_targets", lambda: keys)
+    monkeypatch.setattr(app, "start_action", lambda aid, targets: chosen.append((aid, list(targets))))
+    monkeypatch.setattr(svc, "actions_for", lambda targets: [queue] if len(targets) == 1 else [slurm, queue])
+    async with app.run_test(size=BIG) as pilot:
+        await goto_jobs(pilot)
+        await pilot.press("ctrl+k")
+        assert chosen == [("queue.cancel", [job.key])]
+        keys.append(JobKey("k2", "2332861"))
+        chosen.clear()
+        await pilot.press("ctrl+k")
+        await pilot.pause()
+        assert not chosen and isinstance(app.screen, ActionMenuScreen)
+        assert [s.label for s in app.screen.specs] == ["Cancel job (slurm.cancel)", "Cancel job (queue.cancel)"]
+        await pilot.press("down", "enter")
+        await pilot.pause()
+        assert chosen == [("queue.cancel", keys)] and not svc.called("execute")
 
 
 async def test_marks_make_one_dialog(make_app: MakeApp) -> None:

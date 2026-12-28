@@ -551,11 +551,13 @@ class HostStatus:
     ssh_log: str | None = None               # `-E` log of master creation / connect, shown in HostErrorScreen
     sections: Mapping[str, SectionStatus] = field(default_factory=dict)
     controller_slowdown: float = 1.0         # busy Slurm controller: Slurm cadence ×2 … ×8 (§5.4); 1 = normal
+    job_section: str = ""                    # the scheduler's listing, independent of GPU and metrics updates
 
 # ---------- jobs ----------
 class JobKind(StrEnum):
     SLURM = "slurm"
     TASK = "task"                # workstation process tree
+    QUEUE = "queue"              # entry of a local job queue (a plugin scheduler, `backend = "<its name>"`)
 
 class StateGroup(StrEnum):
     QUEUED = "queued"
@@ -785,7 +787,7 @@ class Job:
     gpu: JobGpuUsage | None = None
     hints: tuple[str, ...] = ()          # "log idle 47m", "GPU idle 20m", "will never run: dependency failed"
     is_mine: bool = True
-    source: Literal["squeue", "sacct", "vanished", "ps", "cache", "demo"] = "squeue"
+    source: Literal["squeue", "sacct", "vanished", "ps", "queue", "cache", "demo"] = "squeue"
     observed_at: datetime | None = None
     raw: Mapping[str, str] = field(default_factory=dict)   # every raw field (detail "Raw" tab)
     priority: PendingPriority | None = None  # own pending Slurm jobs: priority evidence (§5.2.10); else None
@@ -1419,6 +1421,8 @@ class AttachPlan:                        # one Attach sample (§7.16), executed 
 
 class SchedulerCollector(Collector):
     role: ClassVar[Role] = Role.SCHEDULER
+    job_section: ClassVar[str] = ""      # the section whose rows actions act on: while it fails they are refused as stale
+    wake_groups: ClassVar[frozenset[str]] = frozenset()     # cadence groups to refresh right after an action
 
     # ---- Attach (§7.16). Not abstract: the defaults mean "this scheduler cannot attach" (workstations, third-party
     # collectors). Core calls these only on the scheduler of the job's host; all three are sans-IO.
@@ -1497,9 +1501,14 @@ class SchedulerCollector(Collector):
 
 Registration (`backends/registry.py`): `BUILTIN: dict[str, type[Collector]] = {"slurm": SlurmCollector, "process":
 ProcessCollector, "nvidia": NvidiaMonitor, "procfs": ProcfsMonitor}`; third-party collectors via
-`importlib.metadata.entry_points(group="runfleet.collectors")`. A new scheduler (PBS, LSF, k8s) is one
-`SchedulerCollector` subclass + parsers + `applicable` — no change to core or UI, which render `Job`/`ActionSpec`
-generically.
+`importlib.metadata.entry_points(group="runfleet.collectors")`. A scheduler plugin is a concrete
+`SchedulerCollector` subclass. Its entry point name must match its `name` and the owner prefix of its sections.
+Hosts opt in by setting `backend` to that name (§5.1). A local queue returns `JobKind.QUEUE` jobs with
+`source="queue"`. The workstation card includes waiting entries.
+
+Set `job_section` to the section that lists the jobs, e.g. `"pueue.status"`. Its last success dates the job list for
+actions, notifications, `wait` and the agent. The cached health record carries this name so the agent can check
+freshness without loading the plugin. Set `wake_groups` to the cadence groups to refresh after an action (§6.3).
 
 ### 3.7 Settings, clock, store and the core facade (FROZEN)
 
@@ -1551,7 +1560,7 @@ class HostConfig:
     name: str
     ssh: str                         # alias, or "local"
     enabled: bool = True
-    backend: Literal["auto", "slurm", "workstation"] = "auto"
+    backend: str = "auto"            # "auto", "slurm", "workstation" or the name of a scheduler plugin (§3.6)
     color: str | None = None
     group: str = ""
     mux: Literal["auto", "user", "managed", "off", "session"] = "auto"
@@ -2620,8 +2629,9 @@ General rules for every collector:
   Collectors **never** treat a bad id as vanished/ended: they keep the previous object (stale) and count the error.
 
 ### 5.1 Detection and capabilities (`backends/detect.py`)
-The **detect probe** (one round trip, purpose `detect`) holds the generic sections plus every registered collector's
-`capability_sections()` (each guarded by `requires`, so absent tools come back `MISSING` at no cost):
+The **detect probe** (one round trip, purpose `detect`) combines the generic sections with the built-ins' and
+monitors' `capability_sections()`. A third-party scheduler contributes probes and capability updates only for
+hosts that name it. Each section can declare `requires` so absent tools come back `MISSING`.
 
 | Section | Command | Parsed into |
 |---|---|---|
@@ -2658,11 +2668,14 @@ previous factors of the same cluster (`core/poller.STICKY_CAPS`); the demo lyra 
 Profile selection (`backends/detect.py: choose_profile(caps, host_cfg) -> tuple[str, ...]`):
 1. `backend = "slurm"` in config, or `auto` and `squeue` ∧ `sinfo` ∈ tools → `("slurm", "procfs")` + `"nvidia"` if
    `nvidia-smi` ∈ tools (a login node with GPUs) — but never on k2/vega/lyra today (no nvidia-smi on login nodes).
-2. `backend = "workstation"` or `auto` and `nvidia-smi` ∈ tools → `("process", "nvidia", "procfs")`.
-3. Otherwise → `("process", "procfs")` (CPU-only Linux box). Non-Linux (`/proc` missing) → host `DEGRADED` "unsupported OS".
+2. An explicitly named scheduler plugin, e.g. `backend = "pbs"`, selects `("pbs", "nvidia", "procfs")` when
+   `nvidia-smi` is available and `("pbs", "procfs")` otherwise. A missing scheduler fails detection.
+3. `backend = "workstation"` or `auto` with `nvidia-smi` selects `("process", "nvidia", "procfs")`.
+4. Otherwise → `("process", "procfs")` (CPU-only Linux box). Non-Linux (`/proc` missing) → host `DEGRADED` "unsupported OS".
 
-Capabilities + profile are cached in SQLite for 24 h; on launch a cached profile is used immediately and the detect probe
-re-runs in the background (also every 6 h and after `connect`).
+RunFleet caches capabilities and the profile in SQLite for 24 h. On launch it reuses only profiles and snapshots
+whose scheduler matches the configured backend. `auto` accepts only the built-in schedulers. Detection runs again
+in the background, every 6 h and after `connect`.
 
 Core (WP1: `prepare`, `collect_once`, `probe_alias`, re-detect) uses exactly these WP2 functions — FROZEN signatures
 (each file adds its own imports):
@@ -2674,7 +2687,7 @@ def collectors() -> dict[str, type[Collector]]: ...
 
 # src/runfleet/backends/detect.py
 def detect_sections(host: HostConfig, collectors: Mapping[str, type[Collector]]) -> list[Section]: ...
-    # detect.id + detect.tools + every collector's capability_sections(host); core renders them as one probe
+    # detect.id + detect.tools + capability_sections(host) of the collectors participating in detection
     # (purpose="detect")
 def build_capabilities(results: Mapping[str, SectionResult], host: HostConfig, now: datetime,
                        collectors: Mapping[str, type[Collector]]) -> Capabilities: ...
@@ -3785,7 +3798,8 @@ added; `tests/integration/test_signal_script.py` runs the real one.
 
 ### 6.3 Flow and reporting
 1. UI asks `service.actions_for(marked_or_cursor_keys)` → `ActionSpec`s; the action menu (`x`) lists enabled ones
-   first and disabled ones greyed with their reason.
+   first and disabled ones greyed with their reason. `ctrl+k` selects `task.terminate` for tasks or an action
+   whose ID ends in `.cancel` for jobs. If several IDs match, the user picks one before confirmation.
 2. `service.plan(...)` → one `ActionPlan` per host. **ConfirmScreen** shows title, targets (≤ 8 listed, "+N more"),
    skipped targets with reasons, the exact `preview`, params (escalate checkbox, grace seconds), and *Cancel* (default
    focus) / *Confirm* (`y`). Changing a param calls `service.plan(...)` again (pure, synchronous) and replaces the
@@ -3796,8 +3810,8 @@ added; `tests/integration/test_signal_script.py` runs the real one.
 4. Reporting: success toast ("Cancelled 3 jobs on k2", 4 s); any failure → sticky error toast (10 s) with the first
    stderr/detail line and "details: palette → Action log". The action log keeps the last 200 results with full output
    for the session; every executed action is also written to `runfleet.log`.
-5. Affected hosts get `poller.wake("action", {"slurm.jobs", "slurm.history"})` or `{"process.ps"}` (3 s floor), so the
-   table reflects the change within ~3 s.
+5. Affected hosts get `poller.wake("action", scheduler.wake_groups)` (3 s floor). Slurm refreshes `slurm.jobs`
+   and `slurm.history`, and the process collector refreshes `process.ps`.
 
 ---
 
@@ -5339,7 +5353,7 @@ name = "lynx"
 | `name` | str | required | unique, `[A-Za-z0-9_.-]+`; order of `[[host]]` = scope numbers |
 | `ssh` | str | `name` | ssh alias or `"local"` |
 | `enabled` | bool | true | |
-| `backend` | `auto`\|`slurm`\|`workstation` | auto | detection (§5.1) |
+| `backend` | `auto`\|`slurm`\|`workstation`\|scheduler plugin name | auto | detection (§5.1) |
 | `color` | str | auto palette | host colour in tables |
 | `group` | str | "" | optional label shown on cards ("clusters", "workstations") |
 | `mux` | `auto`\|`user`\|`managed`\|`off`\|`session` | auto | §4.1; `session` = one ssh + agent (§4.8), opt-in on Linux/macOS, the default on Windows |

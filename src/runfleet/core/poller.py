@@ -333,6 +333,9 @@ class HostPoller:
         self._event = asyncio.Event()
         if caps is not None:
             self._rebuild_profile(caps)
+            if self.scheduler is None:
+                # A plugin that failed to load since detection must not leave a monitors-only profile.
+                self.profile.clear()
 
     # ------------------------------------------------------------ public control (§5.4)
     @property
@@ -936,8 +939,9 @@ class HostPoller:
         failing = [s for s in prev.values() if is_failure(s) and s.name not in self._advisory]
         degraded = bool(failing or host_errors)
         error = host_errors[0] if host_errors else (failing[0].error if failing else None)
+        sched = self.scheduler
         changes: dict[str, object] = {"state": ConnState.DEGRADED if degraded else ConnState.OK, "error": error,
-                                      "sections": prev}
+                                      "sections": prev, "job_section": sched.job_section if sched else ""}
         if probed:                     # last_ok = last time the host actually answered
             changes["last_ok"] = now
         self._publish(**changes)
