@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from runfleet.config import NotifySettings
 from runfleet.core.events import (JobEvent, Notice, TransitionDetector, coalesce, count_line, end_word, ended_since,
                                   wanted)
-from runfleet.models import ConnState, Job, JobKey, StateGroup
+from runfleet.models import ConnState, HostStatus, Job, JobKey, StateGroup
 from runfleet.ui import gpu_watch
 from runfleet.ui.gpu_watch import GpuWatch, Reading, WatchEvent
 from runfleet.util import humanize, platform
@@ -159,9 +159,11 @@ def _parse_iso(value: Any) -> datetime | None:
     return dt if dt.tzinfo is not None else None
 
 
-def _jobs_ok(sections: Mapping[str, Any]) -> bool:
-    """The job list of the last poll is fresh: no job-producing section (squeue, ps) failed."""
-    return not any(name in sections and not sections[name].ok for name in ("slurm.squeue", "process.ps"))
+def _jobs_ok(status: HostStatus) -> bool:
+    """Only establish a baseline when the scheduler's listing succeeded."""
+    if status.job_section and status.job_section not in status.sections:
+        return False
+    return all(status.sections[n].ok for n in status.job_sections if n in status.sections)
 
 
 def since_label(since: datetime, now: datetime) -> str:
@@ -252,7 +254,7 @@ class Alerts:
                 if self.detector.known(host):
                     if host in touched or not touched:
                         events += self.detector.observe(host, state.snapshot.jobs, now)
-                elif _jobs_ok(state.status.sections):     # never a baseline of cached jobs the poll could not renew
+                elif _jobs_ok(state.status):     # never a baseline of cached jobs the poll could not renew
                     self.detector.observe(host, state.snapshot.jobs, now)
         if events:
             self.deliver(events)

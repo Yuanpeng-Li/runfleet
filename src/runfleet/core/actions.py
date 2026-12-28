@@ -74,10 +74,13 @@ class ActionService:
             age = (now - hs.status.last_ok).total_seconds() if hs.status.last_ok else 0.0
             return f"data is {short_age(age)} old — refresh first"
         sched = self._scheduler_for(host)
-        # Other sections answering keeps the host's last_ok fresh while the one with the jobs fails: its rows are then
-        # only as fresh as its own last success.
-        sec = hs.status.sections.get(sched.job_section) if sched is not None else None
-        if sec is not None and not sec.ok:
+        # A successful GPU or metrics probe can keep last_ok fresh even with only cached jobs.
+        if sched is None or not sched.job_section:
+            return None
+        sec = hs.status.sections.get(sched.job_section)
+        if sec is None:
+            return f"data is not current — waiting for {sched.job_section}"
+        if not sec.ok:
             sec_age = (now - sec.last_ok).total_seconds() if sec.last_ok else None
             if sec_age is None or sec_age > 2 * (hs.status.tick_interval or 0.0) + 5.0:
                 shown = f"{short_age(sec_age)} old" if sec_age is not None else "not current"

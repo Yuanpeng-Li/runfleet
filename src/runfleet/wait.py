@@ -30,7 +30,6 @@ UNKNOWN_AFTER = 2               # answered polls of a host that never showed the
 NEVER = 1e9                     # idle_pause_after for `wait`: an unattended wait must keep polling
 WAKE_EVERY = 5.0                # re-check deadlines at least this often (store changes wake the loop at once)
 SCHEMA = "runfleet.wait/1"
-JOB_SECTIONS = ("slurm.squeue", "process.ps")   # their success = an answer that would list the job
 
 
 class TargetError(ValueError):
@@ -85,12 +84,11 @@ def is_final(job: Job) -> bool:
 
 
 def answer_mark(hs: Any) -> Any:
-    """Changes once per freshly listed job set: the last success of the job-listing sections (squeue, ps); without
-    those (stub collectors) the snapshot's job mapping, replaced whenever a collector delivers jobs. None = none yet
-    (a failed squeue, or a tick that only refreshed metrics, is no answer)."""
+    """Track the last success of the scheduler's job listing. For collectors without a declared section,
+    fall back to the snapshot's job mapping, replaced whenever the collector delivers jobs."""
     secs = hs.status.sections
-    listed = [secs[n].last_ok for n in JOB_SECTIONS if n in secs]
-    if listed:
+    listed = [secs[n].last_ok for n in hs.status.job_sections if n in secs]
+    if listed or hs.status.job_section:
         oks = tuple(at for at in listed if at is not None)
         return oks or None
     jobs = hs.snapshot.jobs if hs.snapshot is not None else None

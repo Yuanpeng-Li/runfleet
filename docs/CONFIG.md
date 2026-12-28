@@ -181,6 +181,19 @@ The order of `[[host]]` tables is the order of the cards and the scope keys `1`â
 | `remote_shell` | `sh` \| `login` | `sh` | `login` runs the probe through `bash -l` for sites whose tools need a login profile |
 | `forward_agent` | bool | `false` | `-A` for interactive shells only |
 
+Install a scheduler plugin in the same Python environment as RunFleet and set `backend` to its
+`runfleet.collectors` entry point name. For example, a plugin registered as `pueue` can monitor the queue
+on a workstation with this configuration.
+
+```toml
+[[host]]
+name = "labstation"
+backend = "pueue"
+```
+
+Run `runfleet doctor labstation` to check the selected profile. Switching back to `backend = "auto"`
+restores built-in detection, even when RunFleet has cached the plugin's profile.
+
 Slurm keys may be written flat in a `[[host]]` table and override `[defaults.slurm]` for that host:
 
 | Key | Type | Default | Meaning |

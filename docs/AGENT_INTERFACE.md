@@ -800,6 +800,7 @@ Details: `references/reading-output.md`.
 
 - 实现为单独的 `host_health` 表（`host` 主键、`at`、`json`；设计稿原为 `snapshots` 表上的 `status_json` 列——不 ALTER 已有表，因为旧版本用按位置的 VALUES 插入），每台主机一行，记录 poller 写入快照时的 `HostStatus`（随下一批 flush 落盘）：
   - sections 的 `ok` / `last_ok` / `error.kind`，不含 summary；
+  - 调度器声明的 `job_section` 用于判断任务列表是否过期。旧缓存缺少这个字段时沿用 `slurm.squeue` 和 `process.ps`。
   - `last_ok`、`latency_s`、`consecutive_failures`、`controller_slowdown`；
   - 以及 `dest_hash`、`remote_user`。
 - 每次写快照都更新这一行，不像 `host_status` 那样只在状态变化时写。

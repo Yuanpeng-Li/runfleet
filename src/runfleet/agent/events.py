@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from runfleet.agent.data import OLD_AFTER, SECTION_GROUPS, STALE_AFTER, FleetView, HostView
+from runfleet.agent.data import OLD_AFTER, STALE_AFTER, FleetView, HostView
 from runfleet.core import events as core_events
 from runfleet.core.cache import ENDED_TASKS_RETENTION
 from runfleet.models import ConnState, Job, JobState, StateGroup
@@ -154,7 +154,7 @@ def _host_event(hv: HostView) -> Event | None:
 def _failing(hv: HostView, group: str) -> bool:
     if hv.health is None:
         return False
-    return any(not s.ok for n in SECTION_GROUPS.get(group, ()) if (s := hv.health.sections.get(n)) is not None)
+    return any(not s.ok for n in hv.health.section_names(group) if (s := hv.health.sections.get(n)) is not None)
 
 
 def coverage(hv: HostView, since: datetime, now: datetime) -> Coverage:

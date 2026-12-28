@@ -125,6 +125,9 @@ class HostMetrics:
     uptime_s: float | None
     sampled_at: datetime
 
+BUILTIN_JOB_SECTIONS = ("slurm.squeue", "process.ps")  # fallback for snapshots without a declared job section
+
+
 @dataclass(frozen=True, slots=True)
 class HostStatus:
     name: str
@@ -141,6 +144,11 @@ class HostStatus:
     ssh_log: str | None = None               # `-E` log of master creation / connect, shown in HostErrorScreen
     sections: Mapping[str, SectionStatus] = field(default_factory=dict)
     controller_slowdown: float = 1.0         # busy Slurm controller: the Slurm cadence runs ×2 … ×8 (§5.4); 1 = normal
+    job_section: str = ""                    # the scheduler's listing, independent of GPU and metrics updates
+
+    @property
+    def job_sections(self) -> tuple[str, ...]:
+        return (self.job_section,) if self.job_section else BUILTIN_JOB_SECTIONS
 
 # ---------- jobs ----------
 class JobKind(StrEnum):

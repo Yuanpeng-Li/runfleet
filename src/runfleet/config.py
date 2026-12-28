@@ -69,6 +69,14 @@ class HostConfig:
     slurm: SlurmSettings = field(default_factory=SlurmSettings)
     workstation: WorkstationSettings = field(default_factory=WorkstationSettings)
 
+    def accepts_profile(self, profile: Sequence[str]) -> bool:
+        """Profiles list the scheduler first. A cached plugin must never opt an auto host into using it."""
+        if not profile:
+            return self.backend in BUILTIN_BACKENDS  # older snapshots with no detection data
+        if self.backend == "auto":
+            return profile[0] in ("slurm", "process")
+        return profile[0] == ("process" if self.backend == "workstation" else self.backend)
+
 # Workstation tasks that ended stay in memory (and are read back from the cache at start) for at least this long,
 # whatever general.recent_window says: the TUI's header chip widens its window up to 3d without losing them.
 ENDED_RETAIN_S = 3 * 86400.0
@@ -246,7 +254,8 @@ def _backend(value: object, key: str) -> str:
     """A built-in backend or an installed scheduler plugin, by name (nothing is imported to check it)."""
     if value in BUILTIN_BACKENDS:
         return str(value)
-    plugins = sorted({ep.name for ep in entry_points(group=COLLECTOR_GROUP)})
+    plugins = sorted({ep.name for ep in entry_points(group=COLLECTOR_GROUP)}
+                     - set(BUILTIN_BACKENDS) - {"process", "nvidia", "procfs"})
     if value not in plugins:
         raise ConfigError(key, f"expected one of {', '.join((*BUILTIN_BACKENDS, *plugins))}, got {_show(value)}"
                                + ("" if plugins else " (no scheduler plugin is installed)"))

@@ -465,18 +465,23 @@ class FleetService(FleetAPI):
             cache.prune(now)
             snaps = cache.load_snapshots()
             foreign = foreign_hosts()
-            own = [h for h in self.store.hosts if h not in foreign]
+            own = {h: hs.config for h, hs in self.store.hosts.items() if h not in foreign}
+            # A host can keep its name and SSH destination while switching schedulers. Check both rows
+            # independently: doctor can update the capabilities without replacing the old job list.
+            snaps = {h: s for h, s in snaps.items()
+                     if h in own and own[h].accepts_profile(s.caps.profile if s.caps is not None else ())}
             caps = {h: cache.load_caps(h, now) for h in own}
             meta = {h: cache.load_jobmeta(h) for h in own}
             since = now - timedelta(seconds=ended_retain_s(self.config.general))
-            ended = {h: cache.load_ended_tasks(h, since) for h in own}
+            ended = {h: cache.load_ended_tasks(h, since) for h, cfg in own.items()
+                     if cfg.accepts_profile(("process",))}
             reports: dict[str, dict[str, AccountReport]] = {}
             for h in own if snapshots is True else ():        # the TUI: account_cached never reads the cache itself
                 try:
                     reports[h] = cache.load_account_reports(h)
                 except Exception as e:                 # a cache problem is never the screen's problem
                     log.info("%s: cached account reports unreadable: %s", h, e)
-            return {h: s for h, s in snaps.items() if h not in foreign}, caps, meta, ended, reports
+            return snaps, caps, meta, ended, reports
 
         try:
             snaps, caps, meta, ended, reports = await asyncio.to_thread(load)
@@ -490,7 +495,7 @@ class FleetService(FleetAPI):
                     snap = dataclasses.replace(snap, account=None)   # turned off in config since (§5.2.11)
                 self.store.set_snapshot(host, snap)
         for host, entry in caps.items():
-            if entry is not None:
+            if entry is not None and self.store.hosts[host].config.accepts_profile(entry[0].profile):
                 self._cached_caps[host] = entry
             elif host in snaps and snaps[host].caps is not None:
                 self._cached_caps[host] = (snaps[host].caps, None)   # profile known, re-detect soon
@@ -654,10 +659,6 @@ class FleetService(FleetAPI):
         if merged is not None:
             self.cache.put_snapshot(host, merged)        # replaces the queued one; the store keeps the poll
 
-    def _group_failed(self, host: str, group: str) -> bool:
-        """Every section of agent.data.SECTION_GROUPS[group] that ran this poll failed (none ran: False)."""
-        return self._sections_failed(host, SECTION_GROUPS[group])
-
     def _sections_failed(self, host: str, names: Iterable[str]) -> bool:
         """Every one of `names` that ran this poll failed (none ran: False)."""
         wanted = frozenset(names)
@@ -666,15 +667,15 @@ class FleetService(FleetAPI):
 
     def _merged_jobs(self, host: str, snap: HostSnapshot, old: HostSnapshot) -> HostSnapshot | None:
         """A fresh collector lists only what this poll's sections returned, so a failed group would drop good cached
-        rows. The job listing failed (every section of SECTION_GROUPS["jobs"] that ran): every cached job comes
-        back. Only accounting failed (SECTION_GROUPS["history"]): the cached finished jobs come back (live rows
+        rows. A failed job listing brings back every cached job. If only accounting failed
+        (SECTION_GROUPS["history"]), the cached finished jobs come back (live rows
         are the listing's to tell; a job that left it since is not revived). Fresh rows win on the same id
         either way; the group's age stays its last success (cache.merge_health). None: nothing to add."""
         if snap is old:
             return None
-        if self._group_failed(host, "jobs"):
+        if self._sections_failed(host, self.store.hosts[host].status.job_sections):
             kept = dict(old.jobs)
-        elif self._group_failed(host, "history"):
+        elif self._sections_failed(host, SECTION_GROUPS["history"]):
             kept = {k: j for k, j in old.jobs.items() if j.state.is_terminal}
         else:
             return None

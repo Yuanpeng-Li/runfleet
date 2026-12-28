@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
 
 from runfleet.backends.base import Collector, SchedulerCollector
@@ -34,12 +34,19 @@ _CAP_FIELDS = frozenset({"slurm_version", "cluster_name", "slurm_config", "acct_
                          "qos_usage_factor", "partition_charges", "node_mem_spec_limits"})
 
 
+def _detectors(host: HostConfig, collectors: Mapping[str, type[Collector]]) -> Iterator[tuple[str, type[Collector]]]:
+    """Only run a third-party scheduler's probes and accept its capability updates on hosts that opted in."""
+    for name, cls in collectors.items():
+        if issubclass(cls, SchedulerCollector) and name not in ("slurm", "process"):
+            if host.backend in BUILTIN_BACKENDS or host.backend != name:
+                continue
+        yield name, cls
+
+
 def detect_sections(host: HostConfig, collectors: Mapping[str, type[Collector]]) -> list[Section]:
-    # detect.id + detect.tools + every collector's capability_sections(host); core renders them as one probe
-    # (purpose="detect")
     out = [Section("detect.id", ID_CMD, timeout=10), Section("detect.tools", TOOLS_CMD, timeout=10)]
     names = {s.name for s in out}
-    for cname, cls in collectors.items():
+    for cname, cls in _detectors(host, collectors):
         try:
             sections = cls.capability_sections(host)
         except Exception:                           # a broken plugin must not break detection
@@ -90,7 +97,7 @@ def build_capabilities(results: Mapping[str, SectionResult], host: HostConfig, n
     tools = frozenset(line.strip() for line in (rtools.stdout if rtools is not None else "").splitlines()
                       if line.strip())
     fields: dict[str, object] = {}
-    for cname, cls in collectors.items():
+    for cname, cls in _detectors(host, collectors):
         own = {name: r for name, r in results.items() if r.name.split(".", 1)[0] == cname}
         try:
             patch = cls.ingest_capabilities(own)
@@ -136,8 +143,4 @@ def choose_profile(caps: Capabilities, host: HostConfig) -> tuple[str, ...]:
         return ("slurm", "procfs", "nvidia") if nvidia else ("slurm", "procfs")
     if host.backend not in BUILTIN_BACKENDS:
         return (host.backend, "nvidia", "procfs") if nvidia else (host.backend, "procfs")
-    if host.backend == "workstation":
-        return ("process", "nvidia", "procfs") if nvidia else ("process", "procfs")
-    if nvidia:
-        return ("process", "nvidia", "procfs")
-    return ("process", "procfs")
+    return ("process", "nvidia", "procfs") if nvidia else ("process", "procfs")

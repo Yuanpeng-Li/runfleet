@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from importlib.metadata import entry_points
 
@@ -29,8 +30,8 @@ def collectors() -> dict[str, type[Collector]]:
         except Exception:
             log.exception("collector plugin %s (%s) failed to load; skipped", ep.name, ep.value)
             continue
-        if not (isinstance(cls, type) and issubclass(cls, Collector)):
-            log.error("collector plugin %s is not a Collector subclass; skipped", ep.name)
+        if not (isinstance(cls, type) and issubclass(cls, Collector)) or inspect.isabstract(cls):
+            log.error("collector plugin %s is not a concrete Collector subclass; skipped", ep.name)
             continue
         name = getattr(cls, "name", None)
         if not isinstance(name, str) or name != ep.name:
