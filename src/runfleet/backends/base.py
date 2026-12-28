@@ -119,7 +119,7 @@ class ActionParam:
 
 @dataclass(frozen=True, slots=True)
 class ActionSpec:
-    id: str                      # "<kind>.<verb>"; the cancel key runs task.terminate or the first "….cancel"
+    id: str                      # "<kind>.<verb>". Ctrl+K offers task.terminate or matching *.cancel actions.
                                  # §6.1: slurm.cancel slurm.hold slurm.release slurm.requeue
                                  #       task.terminate task.interrupt task.kill
     label: str                   # "Cancel job"

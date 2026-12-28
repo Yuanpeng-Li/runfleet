@@ -18,6 +18,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1071,8 +1072,6 @@ class RunFleetApp(App[None]):
         return out
 
     def action_action_menu(self) -> None:
-        from runfleet.ui.screens.action_menu import ActionMenuScreen
-
         keys = self._targets()
         if not keys:
             self.toast("nothing selected", severity="warning")
@@ -1081,6 +1080,10 @@ class RunFleetApp(App[None]):
         if not specs:
             self.toast("no actions for this selection", severity="warning")
             return
+        self._choose_action(keys, specs)
+
+    def _choose_action(self, keys: Sequence[JobKey], specs: Sequence[ActionSpec]) -> None:
+        from runfleet.ui.screens.action_menu import ActionMenuScreen
 
         def chosen(action_id: str | None) -> None:
             if action_id:
@@ -1089,7 +1092,7 @@ class RunFleetApp(App[None]):
         self.push_screen(ActionMenuScreen(specs, len(keys)), chosen)
 
     def action_quick_kill(self) -> None:
-        """``ctrl+k``: cancel (Slurm) / terminate (task) the targets, through the confirm dialog."""
+        """``ctrl+k``: choose the scheduler when several offer cancel, then show the usual confirmation."""
         keys = self._targets()
         if not keys:
             self.toast("nothing selected", severity="warning")
@@ -1098,11 +1101,17 @@ class RunFleetApp(App[None]):
             self.toast("read-only mode — actions are disabled", severity="warning")
             return
         jobs = [j for j in (self.store.job(k) for k in keys) if j is not None]
-        suffix = "task.terminate" if jobs and all(j.kind is JobKind.TASK for j in jobs) else ".cancel"
-        spec = next((s for s in self.service.actions_for(keys) if s.id.endswith(suffix)), None)
-        if spec is None:
+        tasks = bool(jobs) and all(j.kind is JobKind.TASK for j in jobs)
+        matches = [s for s in self.service.actions_for(keys)
+                   if (s.id == "task.terminate" if tasks else s.id.endswith(".cancel"))]
+        if not matches:
             self.toast("cancel / terminate does not apply here", severity="warning")
             return
+        if len(matches) > 1:
+            # A selection can span schedulers whose actions have identical labels. Never pick by host order.
+            self._choose_action(keys, [replace(s, label=f"{s.label} ({s.id})") for s in matches])
+            return
+        spec = matches[0]
         if spec.disabled_reason:
             self.toast(f"{spec.label}: {spec.disabled_reason}", severity="warning")
             return
