@@ -81,7 +81,7 @@ async def test_switch_backend_ignores_fresh_caps_and_snapshot(tmp_path: Path, be
     await first.collect_once()
     await first.stop()
     second, transport = fleet(after, clock, cache)
-    cached = source.load_view(second.config, cache_path=path, now=clock.now(), lock_base=None).hosts[0]
+    cached = source.load_view(second.config, ["box"], cache_path=path, now=clock.now(), lock_base=None).hosts[0]
     assert cached.snapshot is None and source.refresh_decision(cached, clock.now()) is None
     assert not await second._load_cache() and "box" not in second._cached_caps
     await second.collect_once(keep_cached=True)
@@ -126,7 +126,7 @@ async def test_plugin_listing_failure_preserves_cache_age_and_blocks_actions(tmp
     if keep_cached:
         with pytest.raises(ActionError, match="batch.status failing"):
             second.plan("queue.cancel", [JobKey("box", "7")])
-    cached = source.load_view(second.config, cache_path=path, now=clock.now(), lock_base=None).hosts[0]
+    cached = source.load_view(second.config, ["box"], cache_path=path, now=clock.now(), lock_base=None).hosts[0]
     assert cached.snapshot is not None and "7" in cached.snapshot.jobs
     assert cached.data_at("jobs") == CLOCK_START
     assert ProblemCode.LISTING_FAILED in {p.code for p in view.host_problems(cached, clock.now())}

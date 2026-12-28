@@ -169,8 +169,11 @@ class _WrongCharges(ProcessCollector):
 
 
 def test_check_types_rejects_wrong_charging_rules() -> None:
+    detected = {"detect.id": id_result("x")}
+    collectors = {"wrong": _WrongCharges}
+    assert build_capabilities(detected, host_config("k2"), NOW, collectors).partition_charges == ()
     with pytest.raises(RunFleetError, match="partition_charges"):
-        build_capabilities({"detect.id": id_result("x")}, host_config("k2"), NOW, {"wrong": _WrongCharges})
+        build_capabilities(detected, host_config("k2", backend="wrong"), NOW, collectors)
 
 
 def test_workstation_capabilities() -> None:
