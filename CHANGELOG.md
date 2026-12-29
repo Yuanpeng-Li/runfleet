@@ -5,10 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 
-- Scheduler plugins (entry-point group `runfleet.collectors`) can now be used: name one as a host's `backend`.
-  Jobs of a local queue are shown with the host's GPUs, waiting ones included.
+- Choose a scheduler plugin per host. Install the plugin in the same Python environment as RunFleet,
+  then set `backend` in the corresponding `[[host]]` table to the plugin's `runfleet.collectors` entry point
+  name. For example, use `backend = "pueue"` with qlane's Pueue plugin. Run `runfleet doctor HOST` to check
+  the selected profile. The default `auto` setting still selects only the built-in Slurm and workstation
+  backends. Thanks to @ABeeShake (#20).
+- Fleet cards show running and waiting jobs from local queues alongside the workstation's GPUs.
+  If a selection spans several cancel actions, `Ctrl+K` asks which one to use before showing the confirmation.
+
+### Fixed
+
+- When you change a host's backend, RunFleet ignores cached job lists and detection results from incompatible
+  schedulers.
+- If a queue refresh fails, the job list keeps its last successful refresh time even when GPU readings update.
 
 ## [0.10.1] - 2026-12-13
 
@@ -724,7 +737,8 @@ First public release.
   opt-in with `--yes`); `scripts/gen_docs.py`; `scripts/screenshots.py`.
 - CI: lint, types and tests on Python 3.11 and 3.13, plus a packaging job that runs the demo from the built wheel.
 
-[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.6...v0.9.7
