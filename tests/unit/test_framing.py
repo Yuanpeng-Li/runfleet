@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import time
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from runfleet.backends.common.nvidia import gpu_query_cmd
 from runfleet.config import HostConfig
 from runfleet.probe import framing
 from runfleet.probe.section import ProbeScript, Section, SectionOutcome
@@ -228,34 +230,32 @@ async def test_term_to_the_script_exits_143_and_cleans_up() -> None:
     assert tmp.startswith("/") and not Path(tmp).exists()
 
 
-NVIDIA_WRAPPER = r'''[ "$(pgrep -u "$(id -un)" -x nvidia-smi 2>/dev/null | wc -l)" -ge 2 ] && { echo 'nvidia-smi already running (hung?)' >&2; exit 125; }
-[ -n "$RF_T" ] || exec nvidia-smi --query-gpu=index --format=csv,noheader,nounits
-o="$RF_T/nv.$$"
-( nvidia-smi --query-gpu=index --format=csv,noheader,nounits >"$o" 2>"$o.e"; echo $? >"$o.rc" ) </dev/null >/dev/null 2>&1 &
-i=0; while [ ! -s "$o.rc" ] && [ $i -lt 60 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done
-[ -s "$o.rc" ] || { echo 'nvidia-smi did not answer within 6 s (abandoned)' >&2; exit 124; }
-cat "$o"; cat "$o.e" >&2; exit "$(cat "$o.rc")"'''
-
-
 @pytest.mark.posix                # sh with a fake nvidia-smi script
 async def test_hung_nvidia_smi_is_abandoned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """§10.3: a TERM-ignoring nvidia-smi that sleeps 30 s -> rc 124 within ~6 s, earlier sections done, no
     transport failure."""
     fake = tmp_path / "nvidia-smi"
-    fake.write_text("#!/bin/sh\ntrap '' TERM\nsleep 30\n", encoding="utf-8")
+    pid = tmp_path / "smi.pid"
+    monkeypatch.setenv("RF_FAKE_SMI_PID", str(pid))
+    fake.write_text("#!/bin/sh\ntrap '' TERM\necho $$ > \"$RF_FAKE_SMI_PID\"\nexec sleep 30\n", encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    s = framing.make_script([Section("nvidia.gpu", NVIDIA_WRAPPER, timeout=8, late=True, requires=("nvidia-smi",)),
+    s = framing.make_script([Section("nvidia.gpu", gpu_query_cmd(["index"]), timeout=8, late=True,
+                                     requires=("nvidia-smi",)),
                              Section("procfs.host", "echo load=1", timeout=5)])
     t0 = time.monotonic()
-    res = await LOCAL.probe(s, timeout=framing.local_timeout(s))
+    try:
+        res = await LOCAL.probe(s, timeout=framing.local_timeout(s))
+    finally:
+        # Reap only our abandoned fake, including when the probe fails.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid.read_text()), signal.SIGKILL)
     elapsed = time.monotonic() - t0
     assert res.error is None
     assert res.sections["procfs.host"].ok
     gpu = res.sections["nvidia.gpu"]
     assert gpu.outcome is SectionOutcome.TIMEOUT and gpu.rc == 124 and "abandoned" in gpu.stderr
     assert elapsed < 9
-    os.system(f"pkill -KILL -f {fake} >/dev/null 2>&1")          # the abandoned child is reparented; tidy up
 
 
 # ---------------------------------------------------------------- review regressions

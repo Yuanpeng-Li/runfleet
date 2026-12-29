@@ -112,7 +112,8 @@ def _fake_nvidia_smi(tmp_path: Path) -> Path:
 def test_guard_refuses_to_stack(lynx: MockEnv, tmp_path: Path) -> None:
     fake = _fake_nvidia_smi(tmp_path)
     # two "hung" queries of earlier probes, still waited for by their abandoned wrapper subshells (`rf_nv`)
-    stuck = [subprocess.Popen(["sh", "-c", f"rf_nv() {{ {fake} -c 'import time; time.sleep(30)'; }}; rf_nv; true"]) for _ in range(2)]
+    command = """rf_nv() { "$1" -c 'import time; time.sleep(30)'; }; rf_nv "$1"; true"""
+    stuck = [subprocess.Popen(["sh", "-c", command, "sh", str(fake)], start_new_session=True) for _ in range(2)]
     time.sleep(0.2)
     try:
         cx = ws_ctx()
@@ -124,7 +125,8 @@ def test_guard_refuses_to_stack(lynx: MockEnv, tmp_path: Path) -> None:
         assert lynx.calls("nvidia-smi") == []             # never started a third one
     finally:
         for p in stuck:
-            p.kill()
+            # Killing only the shell leaves two fake nvidia-smi processes visible to later tests.
+            os.killpg(p.pid, signal.SIGKILL)
             p.wait()
 
 
