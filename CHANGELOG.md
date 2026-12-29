@@ -5,6 +5,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-29
+
+### Added
+
+- Drag shared borders in host and job details, the Jobs preview, GPU notes and Account. Press `=` to restore
+  the current view's defaults. RunFleet saves panel sizes in `ui.json`, with separate layouts for compact
+  and roomy Fleet cards. Account dividers apply while the same boxes are expanded.
+- Use `Shift+PgUp` and `Shift+PgDn` to read Fleet activity, the Jobs preview or GPU notes without moving
+  the selection in the main view.
+
+### Fixed
+
+- Scroll all jobs on a selected node with the wheel or focus the list with `Tab` and use the arrow, page and
+  Home/End keys. The column headings stay visible and the title shows the current range.
+- Reach the end of long Fleet lists, GPU and process lists, job hints, account details, confirmation targets
+  and action errors. Scroll past long dialog summaries on short terminals.
+- Keep the same job in view as the node refreshes. In the free GPU dialog, paging through a large partition
+  keeps Enter on a visible target. Resizing a terminal while dragging a border keeps the panes on screen.
+- When scrolling hides the selected action, GPU watch or port forward, the menu clears its selection.
+  Use the arrow keys or click a visible row to select it again.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added
@@ -737,7 +758,8 @@ First public release.
   opt-in with `--yes`); `scripts/gen_docs.py`; `scripts/screenshots.py`.
 - CI: lint, types and tests on Python 3.11 and 3.13, plus a packaging job that runs the demo from the built wheel.
 
-[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/Yuanpeng-Li/runfleet/compare/v0.9.7...v0.10.0
