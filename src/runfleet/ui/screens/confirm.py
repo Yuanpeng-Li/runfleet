@@ -1,6 +1,6 @@
 """[WP3] Confirm dialog for actions, with live re-plan on param change (mockups J/K).
 
-Shows, per host plan: the targets (<= 8, then "+N more"), skipped targets with their reasons, the backend's
+Shows, per host plan: all targets, skipped targets with their reasons, the backend's
 consequences, the exact remote command preview, and the action's params (checkbox / number). Changing a param calls
 the pure ``FleetAPI.plan`` again and replaces the preview. *Cancel* has the default focus; ``y`` confirms, ``n`` /
 ``esc`` cancels. Dismisses with the plans to execute, or ``None``.
@@ -27,8 +27,6 @@ from runfleet.ui import keymap, render, theme
 from runfleet.ui.query import elapsed_s
 from runfleet.util import humanize
 
-MAX_TARGETS = 8
-
 
 def target_line(job: Job | None, key: JobKey, now: Any, width: int) -> Text:
     out = Text(f"{key.label:<10}", style="bold")
@@ -49,10 +47,8 @@ def plan_body(plan: ActionPlan, jobs: Mapping[JobKey, Job | None], now: Any, wid
     if multi_host:
         lines.append(Text(f"{plan.host} · {len(plan.targets)} target{'s' if len(plan.targets) != 1 else ''}",
                           style=f"bold {theme.ACCENT}"))
-    for key in plan.targets[:MAX_TARGETS]:
+    for key in plan.targets:
         lines.append(target_line(jobs.get(key), key, now, width))
-    if len(plan.targets) > MAX_TARGETS:
-        lines.append(Text(f"+{len(plan.targets) - MAX_TARGETS} more", style=theme.muted()))
     for key, reason in plan.skipped:
         lines.append(Text(f"skipped {key.label}: {reason}", style=theme.warn()))
     ids = {k.id for k in plan.targets} | {k.label for k in plan.targets}

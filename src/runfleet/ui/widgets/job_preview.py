@@ -2,7 +2,7 @@
 
 Follows the Jobs-table cursor (lazygit style). Full form: a title rule, a metadata line, a GPU line with the stdout
 path, then the last log lines from a cached one-shot ``peek_log`` (requested by the Jobs view after 1 s of cursor
-dwell — never a stream). Compact form (< 30 rows): the title rule with the essentials plus one log line. An ended job
+dwell — never a stream). The compact form shows a pinned title, a log line, then more details on scroll. An ended job
 shows its cause chip (``OOM-GPU`` + the peeked line that shows it), a pending one what to do about its reason and,
 for an own pending Slurm job, its priority evidence in one line (§5.2.10: polled, no extra remote command). The
 metadata line of a Slurm job ends in its cost (`· 33 SU`, Account §5.2.11: from the cached charging rules). A bad
@@ -16,12 +16,12 @@ from datetime import datetime
 from typing import Literal
 
 from rich.text import Text
-from textual.widgets import Static
 
 from runfleet.core.service import LogPeek
 from runfleet.models import Capabilities, Job, JobKind, StateGroup
 from runfleet.ui import render, theme
 from runfleet.ui.query import elapsed_s
+from runfleet.ui.widgets.panes import TextPane
 from runfleet.util import cost as costs
 from runfleet.util import humanize
 from runfleet.util.cost import JobCost
@@ -203,24 +203,29 @@ def log_lines(peek: LogPeek | None, pending: bool, n: int, width: int, now: date
     return [render.fit(x, width) for x in lines]
 
 
-class JobPreview(Static):
+class JobPreview(TextPane, can_focus=False):
     DEFAULT_CSS = """
     JobPreview { height: auto; }
     """
 
-    def __init__(self, *, id: str | None = None) -> None:
-        super().__init__("", id=id)
+    def __init__(self, *, id: str = "preview") -> None:
+        super().__init__(id=id, classes="pane-handle")
         self.mode: Mode = "full"
         self.side = False
         self.lines_budget = 7
 
+    def _show(self, lines: list[Text]) -> None:
+        # The title is also the resize handle in the stacked layout. It stays in place
+        # while the hints and log peek scroll, even in the two-line preview.
+        self.update(Text("\n").join(lines[1:]), heading=lines[0])
+
     def show_empty(self, text: str) -> None:
         width = self.size.width or 120
-        self.update(Text("\n").join([_rule(Text(text, style=theme.dim()), Text(""), width)]))
+        self._show([_rule(Text(text, style=theme.dim()), Text(""), width)])
 
     def show_text(self, title: Text, body: list[Text]) -> None:
         width = self.size.width or 120
-        self.update(Text("\n").join([_rule(title, Text(""), width), *[render.fit(b, width) for b in body]]))
+        self._show([_rule(title, Text(""), width), *[render.fit(b, width) for b in body]])
 
     def show_job(self, job: Job, *, caps: Capabilities | None, now: datetime, peek: LogPeek | None,
                  peek_pending: bool, thresholds: tuple[float, float], mem_thresholds: tuple[float, float],
@@ -260,13 +265,13 @@ class JobPreview(Static):
             head = Text(f"{job.key.host}:{job.key.label}", style="bold") + bits
             lines = [_rule(head, Text(""), width)]
             lines += log_lines(peek, peek_pending, 1, width, now, has_log)
-            self.update(Text("\n").join(lines[:2]))
-            return
-        if self.side:
+        elif self.side:
             self._show_side(job, title, meta, caps, now, peek, peek_pending, thresholds, mem_thresholds, has_log,
                             mode, links)
             return
-        lines = [_rule(title, _runtime(job, now), width), render.fit(meta, width)]
+        else:
+            lines = [_rule(title, _runtime(job, now), width)]
+        lines.append(render.fit(meta, width))
         gl = gpu_line(job, caps, now, thresholds, mem_thresholds)
         if stdout is not None and (stdout.path or stdout.pattern):
             path = stdout.path or stdout.pattern or ""
@@ -286,9 +291,11 @@ class JobPreview(Static):
             lines.append(render.fit(render.priority_summary(job.priority, job.account, now), width))
         for hint in job.hints if chip is None or not job.state.is_terminal else ():    # the chip says it already
             level = render.hint_level(hint)
-            lines.append(Text(("! " if level != "info" else "· ") + hint, style=render.hint_style(hint)))
-        lines += log_lines(peek, peek_pending, max(1, self.lines_budget - len(lines)), width, now, has_log)
-        self.update(Text("\n").join(lines[: self.lines_budget]))
+            note = Text(("! " if level != "info" else "· ") + hint, style=render.hint_style(hint))
+            lines.extend(note.wrap(self.app.console, max(1, width - 1)))
+        if self.mode != "line":
+            lines += log_lines(peek, peek_pending, max(1, self.lines_budget - len(lines)), width, now, has_log)
+        self._show(lines)
 
     def _show_side(self, job: Job, title: Text, meta: Text, caps: Capabilities | None, now: datetime,
                    peek: LogPeek | None,
@@ -316,10 +323,11 @@ class JobPreview(Static):
             lines += wrap_parts(render.priority_summary(job.priority, job.account, now).plain.split(" · "), width,
                                 style=theme.muted())
         for hint in job.hints if chip is None or not job.state.is_terminal else ():
-            lines.append(render.fit(Text("! " + hint, style=render.hint_style(hint)), width))
+            note = Text("! " + hint, style=render.hint_style(hint))
+            lines.extend(note.wrap(self.app.console, max(1, width - 1)))
         lines.append(Text(""))
         lines += log_lines(peek, peek_pending, max(1, self.lines_budget - len(lines)), width, now, has_log)
-        self.update(Text("\n").join(lines[: self.lines_budget]))
+        self._show(lines)
 
 
 def wrap_parts(parts: list[str], width: int, *, style: str = "") -> list[Text]:

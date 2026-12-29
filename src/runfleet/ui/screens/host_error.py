@@ -89,7 +89,7 @@ def error_report(state: HostState, now: datetime, width: int) -> Text:
         if err.detail:
             lines.append(Text(""))
             lines.append(Text("stderr", style="bold"))
-            for line in err.detail.splitlines()[-12:]:
+            for line in err.detail.splitlines():
                 lines.append(Text("  " + line, style=theme.warn()))
     else:
         lines.append(Text("no transport error recorded", style=theme.dim()))
@@ -236,6 +236,8 @@ class ManualCommandScreen(ModalScreen[None]):
     BINDINGS = keymap.bindings("modal")
     HELP_CONTEXT = "modal"
     DEFAULT_CSS = """
+    ManualCommandScreen VerticalScroll { height: auto; max-height: 1fr; }
+    ManualCommandScreen .dialog-buttons { dock: bottom; }
     """
 
     def __init__(self, argv: list[str], host: str | None) -> None:
@@ -249,11 +251,12 @@ class ManualCommandScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="manual-box", classes="dialog"):
-            yield Static(Text.assemble(
-                ("This terminal cannot be suspended. Run this in another terminal:\n\n", theme.muted()),
-                ("  " + shlex.join(self.argv), "bold"),
-                ("\n\nthen press Done." if self.host is not None else "", theme.muted()),
-            ))
+            with VerticalScroll():
+                yield Static(Text.assemble(
+                    ("This terminal cannot be suspended. Run this in another terminal:\n\n", theme.muted()),
+                    ("  " + shlex.join(self.argv), "bold"),
+                    ("\n\nthen press Done." if self.host is not None else "", theme.muted()),
+                ))
             with Horizontal(classes="dialog-buttons"):
                 if self.host is not None:      # only a login has something to re-prepare afterwards
                     yield Button("Done", id="done", variant="primary", compact=True)

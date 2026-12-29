@@ -60,9 +60,9 @@ async def test_job_detail_cause_chip_efficiency_and_landing(make_app: MakeApp) -
         line = _plain(app, "#cause")
         assert "OOM-GPU" in line and "torch.OutOfMemoryError: CUDA out of memory" in line and "L: log" in line
         assert screen.query_one("#cause", Static).tooltip == screen.cause.plain()
-        box = screen.query_one("#gpu-box", Static)
+        box = screen.query_one("#gpu-box")
         assert box.border_title == "Efficiency"
-        body = str(box.render())
+        body = str(box.query_one(".pane-text", Static).render())
         assert "cpu   55% of 8 cores" in body and "peak 9.9G of 48G" in body and "partial run" in body
         await pilot.press("L")
         await _settle(pilot)
@@ -107,8 +107,8 @@ async def test_running_job_has_no_chip_and_shows_headroom(make_app: MakeApp) -> 
         app.open_job(key)
         await _settle(pilot)
         assert not app.screen.query_one("#cause", Static).display
-        box = app.screen.query_one("#gpu-box", Static)
-        assert box.border_title != "Efficiency" and "room  rss 40G of 48G (83%) · 8.0G headroom" in str(box.render())
+        box = app.screen.query_one("#gpu-box")
+        assert box.border_title != "Efficiency" and "room  rss 40G of 48G (83%) · 8.0G headroom" in str(box.query_one(".pane-text", Static).render())
 
 
 async def test_log_viewer_error_navigation_and_highlight(make_app: MakeApp) -> None:
@@ -148,7 +148,7 @@ async def test_preview_shows_the_chip_from_the_peek(make_app: MakeApp) -> None:
         await pilot.pause()
         app.screen.query_one(JobTable).move_to_key(str(FAILED))
         await _settle(pilot, 10)
-        text = str(view.preview.render())
+        text = str(view.preview.body.render())
         assert "OOM-GPU" in text and "torch.OutOfMemoryError" in text
         assert "! exit 1" not in text                          # the chip replaces an ended job's summary hint
 

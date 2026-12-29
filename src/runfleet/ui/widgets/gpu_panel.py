@@ -13,10 +13,10 @@ from collections.abc import Sequence
 from rich.text import Text
 from textual import events
 from textual.message import Message
-from textual.widgets import Static
 
 from runfleet.models import GPU, GPUProcess
 from runfleet.ui import render, theme
+from runfleet.ui.widgets.panes import TextPane
 from runfleet.util import humanize
 
 
@@ -88,19 +88,32 @@ def _procs_text(g: GPU, show_others: bool, me: str | None) -> Text:
     return out
 
 
-class GPUPanel(Static):
+class GPUPanel(TextPane):
     DEFAULT_CSS = """
     GPUPanel { height: auto; }
     """
 
     rows: list[int] = []                       # GPU index of each row under the header, as last rendered
+    _selected: int | None = None
 
     def show(self, gpus: Sequence[GPU], util_t: tuple[float, float], mem_t: tuple[float, float], *,
              show_others: bool, me: str | None, selected: int | None = None) -> None:
         width = self.size.width or (self.app.size.width - 4)
         self.rows = [g.index for g in sorted(gpus, key=lambda x: x.index)]
-        self.update(Text("\n").join(gpu_panel_lines(gpus, width, util_t, mem_t, show_others=show_others, me=me,
-                                                    selected=selected)))
+        lines = gpu_panel_lines(gpus, width, util_t, mem_t, show_others=show_others, me=me, selected=selected)
+        self.update(Text("\n").join(lines[1:]), heading=lines[0])
+        if self._selected != selected:
+            self._selected = selected
+            self.call_after_refresh(self._reveal_selected)
+
+    def _reveal_selected(self) -> None:
+        """[ and ] bring the new GPU on screen. Polls leave manual scrolling alone."""
+        if self._selected is None or self._selected not in self.rows:
+            return
+        row = self.rows.index(self._selected)
+        height = self.page_rows
+        top = max(row - height + 1, min(row, self.scroll_offset.y))
+        self.scroll_to(y=top, animate=False, immediate=True)
 
     class Picked(Message):
         """A GPU row was clicked."""
@@ -110,6 +123,8 @@ class GPUPanel(Static):
             self.index = index
 
     def on_click(self, event: events.Click) -> None:
-        offset = event.get_content_offset(self)
-        if offset is not None and 1 <= offset.y <= len(self.rows):      # line 0 is the column header
-            self.post_message(self.Picked(self.rows[offset.y - 1]))
+        if not self.content_region.contains(*event.screen_offset) or self.heading.region.contains(*event.screen_offset):
+            return
+        row = event.screen_y - self.body.region.y
+        if self.body.region.contains(event.screen_x, event.screen_y) and 0 <= row < len(self.rows):
+            self.post_message(self.Picked(self.rows[row]))

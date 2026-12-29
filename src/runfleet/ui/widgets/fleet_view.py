@@ -69,6 +69,7 @@ class _Drag:
     base: Any = None               # the Sizing when pressed (a drag in Auto starts from Auto's sizes, not older ones)
     plan: Any = None               # the plan when pressed
     moved: bool = False
+    delta: int = 0
 
 
 class FleetCards(VerticalScroll):
@@ -91,10 +92,20 @@ class FleetCards(VerticalScroll):
     def _view(self) -> FleetView:
         return self.query_ancestor(FleetView)
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Even when the grid overflows, arrows select hosts and page keys reach a long card."""
+        focused = self.screen.focused
+        if isinstance(focused, HostCard):
+            if action in ("scroll_up", "scroll_down", "scroll_left", "scroll_right"):
+                return False
+            if focused.scrollable and action in ("scroll_home", "scroll_end", "page_up", "page_down"):
+                return False
+        return super().check_action(action, parameters)
+
     def on_mouse_down(self, event: events.MouseDown) -> None:
         if event.button != 1:
             return
-        self._end_drag()                                  # a drag whose release never came
+        self.finish_drag()                                  # a drag whose release never came
         self._pressed = None
         view = self._view()
         self._drag = view.drag_at(event.screen_x, event.screen_y)
@@ -115,20 +126,24 @@ class FleetCards(VerticalScroll):
                 target = self._view().block_at(event.screen_x, event.screen_y)
                 self._set_target(None if target is self._moving else target)
             else:
-                self._end_drag()
+                self.finish_drag()
             return
         drag = self._drag
         if drag is None:
             return
         event.stop()
         if not event.button:                              # the button is up: the release was lost (outside, a screen)
-            self._end_drag()
+            self.finish_drag()
             return
         self.screen.clear_selection()
+        self._resize_to(drag, event)
+
+    def _resize_to(self, drag: _Drag, event: events.MouseEvent) -> None:
         at = event.screen_y if drag.axis == "y" else event.screen_x
         delta = int(at - drag.start)
-        if delta or drag.moved:
+        if delta != drag.delta:
             drag.moved = True
+            drag.delta = delta
             self._view().drag_to(drag, delta)
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
@@ -136,7 +151,7 @@ class FleetCards(VerticalScroll):
             event.stop()
             moving = self._moving
             target = self._view().block_at(event.screen_x, event.screen_y)
-            self._end_drag()
+            self.finish_drag()
             if target is not None and target is not moving:
                 self._view().swap_blocks(moving, target)
             elif target is moving and isinstance(moving, HostCard):
@@ -147,15 +162,19 @@ class FleetCards(VerticalScroll):
         if drag is None:
             return
         event.stop()
-        self._end_drag()
+        self._resize_to(drag, event)
+        self.finish_drag()
         if not drag.moved and isinstance(drag.widget, HostCard):   # a press on a border that never moved: selects
             drag.widget.focus()
             self._pressed = drag.widget
 
     def on_mouse_release(self, _event: events.MouseRelease) -> None:
-        self._end_drag()                                  # the capture went elsewhere (a screen was pushed)
+        self.finish_drag()                                  # the capture went elsewhere (a screen was pushed)
 
-    def _end_drag(self) -> None:
+    def on_hide(self) -> None:
+        self.finish_drag()
+
+    def finish_drag(self) -> None:
         drag, self._drag = self._drag, None
         if drag is None and self._moving is None:
             return
@@ -164,7 +183,7 @@ class FleetCards(VerticalScroll):
         if self.app.mouse_captured is self:
             self.release_mouse()
         self.screen.clear_selection()
-        if drag is not None and drag.moved:
+        if drag is not None and drag.delta:
             self._view().drag_done()
 
     def _set_target(self, target: Widget | None) -> None:
@@ -210,6 +229,7 @@ class FleetView(Widget, can_focus=False):
         self._ranks: dict[str, tuple[object, int, float, Any, list[Ranked], dict[str, int]]] = {}
         self._memo = fleet_layout.Memo()                   # the fleet panel's fleet-wide scans
         self.sizing = fleet_layout.Sizing()                # Auto / dragged sizes (ui.json fleet_sizing, fleet_sizes)
+        self.compact_sizing = fleet_layout.Sizing()        # compact rows occupy their content height, not the screen
         self._need: dict[str, int] = {}                    # content lines each card (and "*": the panel) last needed
         self._held: dict[str, tuple[int, float | None]] = {}   # Auto's view of them: (lines, lower since)
         self._grid: tuple[int, str] | None = None          # the grid columns last applied
@@ -233,14 +253,19 @@ class FleetView(Widget, can_focus=False):
         names = [c.host for c in self.query(HostCard)]
         self.selected = self.rf.scope or (names[0] if names else None)
         self.sizing = fleet_layout.sizing_from(self.rf.ui_state)
+        self.compact_sizing = fleet_layout.sizing_from({"fleet_sizes": self.rf.ui_state.get("fleet_compact_sizes")})
         self._apply_mode(force=True)
         self.refresh_data()
 
     def forget_rendered(self) -> None:
         """The palette changed: rebuild the empty-fleet message (the cards and the panel follow refresh_data)."""
+        self._ranks.clear()
+        self._memo.clear()
         self.query_one("#fleet-empty", Static).update(empty_text())
 
     def on_resize(self, event: events.Resize) -> None:
+        # The next mouse coordinates may refer to a different grid and tier.
+        self.query_one(FleetCards).finish_drag()
         self._apply_mode()
         self.refresh_data()
 
@@ -357,6 +382,7 @@ class FleetView(Widget, can_focus=False):
         """Rebuild the cards / table rows after Settings changed the host set or order (number = position)."""
         if not self.is_mounted or not self._hosts_changed():
             return
+        self.query_one(FleetCards).finish_drag()
         names = self.rf.host_names()
         grid = self.query_one("#fleet-grid", Grid)
         await grid.remove_children()
@@ -420,26 +446,39 @@ class FleetView(Widget, can_focus=False):
         plan, shapes = self._plan(hosts, cards, width, now)
         self.plan = plan
         cols = plan.cols
-        self._set_grid(cols, plan.widths if plan.tier >= 1 else ())
         if plan.tier >= 1:
+            self._set_grid(cols, plan.widths)
             self._refresh_roomy(hosts, now, cards, shapes, plan)
             return
-        inner = plan.inner
+        # Unlike roomy cards, a compact grid can be shorter or taller than the
+        # viewport. Its dividers redistribute the space used by the cards.
+        fractions = self.compact_sizing.cols.get(cols)
+        minimum = [fleet_layout.COMPACT_MIN_COL] * cols
+        widths = tuple(fleet_layout.split(width - 1, fractions, minimum)) if fractions else ()
+        self._set_grid(cols, widths)
         self._show_panel(None, hosts, now)
         rendered = []
-        for card in cards:
+        heights: list[int] = []
+        for i, (card, shape) in enumerate(zip(cards, shapes, strict=True)):
+            inner = widths[i % cols] - 4 if widths else plan.inner
             state = hosts[card.host]
             lines, _keys = card_body(state, now, width=inner, window=self.rf.recent_window,
                                      util_t=ui.gpu_util_thresholds, mem_t=ui.gpu_mem_thresholds)
-            rendered.append((card, state, lines))
-        for row_start in range(0, len(rendered), cols):
-            row = rendered[row_start:row_start + cols]
-            height = max(len(lines) for _, _, lines in row)
-            for card, state, lines in row:
-                problem = state.status.state in (ConnState.NEEDS_AUTH, ConnState.HOSTKEY, ConnState.UNREACHABLE)
-                card.set_lines(card_title(state, card.index, now, width=inner), lines, height,
-                               stale=state.stale(now), problem=problem)
-        for card in cards:
+            rendered.append((card, state, inner, lines))
+            if i % cols == 0:
+                heights.append(1)
+            rows = min(len(lines), shape.t0) if shape.kind == "ws" else len(lines)
+            heights[-1] = max(heights[-1], rows)
+        sizes = self.compact_sizing.rows.get(fleet_layout.row_key(cols, len(cards)))
+        if sizes and len(sizes) == len(heights):
+            total = sum(heights) + 2 * len(heights)
+            heights = [h - 2 for h in fleet_layout.split(total, sizes, [3] * len(heights))]
+        self.plan = dataclasses.replace(plan, heights=tuple(heights), widths=widths, width=width,
+                                        sizing="custom" if sizes or widths else "default")
+        for i, (card, state, inner, lines) in enumerate(rendered):
+            problem = state.status.state in (ConnState.NEEDS_AUTH, ConnState.HOSTKEY, ConnState.UNREACHABLE)
+            card.set_lines(card_title(state, card.index, now, width=inner), lines, heights[i // cols],
+                           stale=state.stale(now), problem=problem)
             card.set_class(card.host == self.rf.scope, "-scoped")
 
     def _plan(self, hosts: dict[str, HostState], cards: list[HostCard], width: int,
@@ -531,7 +570,8 @@ class FleetView(Widget, can_focus=False):
             problem = state.status.state in (ConnState.NEEDS_AUTH, ConnState.HOSTKEY, ConnState.UNREACHABLE)
             card.set_lines(card_title(state, card.index, now, width=inner), lines, height,
                            stale=state.stale(now), problem=problem, keys=keys,
-                           pinned=shape.t1 if shape.cap else 0)
+                           pinned=shape.t1 if shape.cap and not (shape.kind == "ws" and state.snapshot
+                                                                 and len(state.snapshot.gpus) > shape.fixed) else 0)
             card.set_class(card.host == self.rf.scope, "-scoped")
         self._show_panel(plan, hosts, now)
 
@@ -648,7 +688,7 @@ class FleetView(Widget, can_focus=False):
     def drag_at(self, x: int, y: int) -> _Drag | None:
         """The border under the screen cell ``x``, ``y`` that a drag would move (None: not one)."""
         plan = self.plan
-        if plan is None or plan.tier < 1 or self.mode != "cards":
+        if plan is None or self.mode != "cards":
             return None
         w = self.block_at(x, y)
         if w is None:
@@ -664,13 +704,14 @@ class FleetView(Widget, can_focus=False):
             last = first + plan.panel.span - 1
         visible = [b for b in self.query_one("#fleet-grid").children if b.display]
         widths = list(plan.widths) or self._screen_widths(visible, cols, plan)
+        base = self.sizing if plan.tier else self.compact_sizing
         r = w.region
         if y == r.bottom - 1 and row < plan.row_count - 1:
-            return _Drag("y", row, y, plan.outer_heights(), w, self.sizing, plan)
+            return _Drag("y", row, y, plan.outer_heights(), w, base, plan)
         if x == r.right - 1 and last < cols - 1:
-            return _Drag("x", last, x, widths, w, self.sizing, plan)
+            return _Drag("x", last, x, widths, w, base, plan)
         if x == r.x and first > 0:
-            return _Drag("x", first - 1, x, widths, w, self.sizing, plan)
+            return _Drag("x", first - 1, x, widths, w, base, plan)
         return None
 
     @staticmethod
@@ -687,10 +728,18 @@ class FleetView(Widget, can_focus=False):
         grid are replaced), and keeps Auto's column count only when it is not the one the width picks anyway."""
         plan: fleet_layout.Plan | None = drag.plan or self.plan
         base: fleet_layout.Sizing = drag.base or self.sizing
-        if plan is None or plan.tier < 1:
+        if plan is None:
             return
         cols = plan.cols
-        height = max(1, self.size.height)
+        compact = plan.tier == 0
+        if delta == 0:                         # back to the starting border, including Auto
+            if compact:
+                self.compact_sizing = base
+            else:
+                self.sizing = base
+            self.refresh_data()
+            return
+        height = max(1, sum(plan.outer_heights()) if compact else self.size.height)
         key = fleet_layout.row_key(cols, len(self.query(HostCard)))
         rows = dict(base.rows)
         widths = dict(base.cols)
@@ -698,18 +747,21 @@ class FleetView(Widget, can_focus=False):
             rows[key] = tuple(h / height for h in plan.outer_heights())
             widths.pop(cols, None)                          # Auto's columns are equal
         if drag.axis == "y":
-            outer = fleet_layout.drag_rows(drag.sizes, drag.boundary, delta)
+            outer = fleet_layout.drag_rows(drag.sizes, drag.boundary, delta, compact=compact)
             rows[key] = tuple(h / height for h in outer)
         else:
-            new = fleet_layout.drag_cols(drag.sizes, drag.boundary, delta)
+            new = fleet_layout.drag_cols(drag.sizes, drag.boundary, delta, compact=compact)
             total = sum(new) or 1
             widths[cols] = tuple(w / total for w in new)
-            if key not in rows:                   # keep the rows as they are now
+            if not compact and key not in rows:                   # keep the rows as they are now
                 rows[key] = tuple(h / height for h in plan.outer_heights())
         ncols = base.ncols if plan.sizing != "auto" else None
         if plan.sizing == "auto" and cols != columns_for(plan.width):
             ncols = cols
-        self.sizing = fleet_layout.Sizing("default", ncols, widths, rows)
+        if compact:
+            self.compact_sizing = fleet_layout.Sizing(cols=widths, rows=rows)
+        else:
+            self.sizing = fleet_layout.Sizing("default", ncols, widths, rows)
         self.refresh_data()
 
     def drag_done(self) -> None:
@@ -717,11 +769,14 @@ class FleetView(Widget, can_focus=False):
 
     def _save_sizing(self) -> None:
         """Keep the sizes in ui.json, and use them as saved (rounded), so the next start looks the same."""
-        state = {"fleet_sizing": self.sizing.mode, "fleet_sizes": self.sizing.to_state()}
+        state = {"fleet_sizing": self.sizing.mode, "fleet_sizes": self.sizing.to_state(),
+                 "fleet_compact_sizes": self.compact_sizing.to_state()}
         self.rf.save_ui_state(**state)
         saved = fleet_layout.sizing_from(state)
-        if saved != self.sizing:
+        compact = fleet_layout.sizing_from({"fleet_sizes": state["fleet_compact_sizes"]})
+        if saved != self.sizing or compact != self.compact_sizing:
             self.sizing = saved
+            self.compact_sizing = compact
             self.refresh_data()
 
     def set_sizing(self, sizing: fleet_layout.Sizing) -> None:
@@ -737,6 +792,7 @@ class FleetView(Widget, can_focus=False):
         """Restore the configured host order, default sizes and default sizing mode."""
         self.rf.save_ui_state(fleet_order=[])
         self._apply_order()
+        self.compact_sizing = fleet_layout.Sizing()
         self.set_sizing(fleet_layout.Sizing())
         self.app.toast("Fleet: default order and sizes restored", timeout=3, reply=True)  # type: ignore[attr-defined]
 
@@ -756,7 +812,21 @@ class FleetView(Widget, can_focus=False):
         """pgup / pgdn: scroll the selected card's list by a screen (less one line)."""
         card = self._card(self.selected)
         if card is not None and self.mode == "cards":
+            card.scroll_visible(animate=False)
             card.scroll_lines(pages * max(1, card.page_rows() - 1))
+
+    def action_card_edge(self, step: int) -> None:
+        card = self._card(self.selected)
+        if card is not None and self.mode == "cards":
+            card.scroll_visible(animate=False)
+            card.scroll_lines(step * len(card.lines))
+
+    def action_scroll_activity(self, step: int, edge: bool = False) -> None:
+        """The activity panel never takes focus. Shift scrolls it without changing the selected host."""
+        panel = next(iter(self.query(FleetPanel)), None)
+        if self.mode == "cards" and panel is not None and panel.display:
+            panel.scroll_visible(animate=False)
+            panel.scroll_lines(step * (len(panel.lines) if edge else max(1, panel.page_rows() - 1)))
 
     def attention(self, now: Any) -> list[fleet_layout.Attention]:
         """What needs the user across the fleet (every host, whatever the scope or layout), from the cards' cached

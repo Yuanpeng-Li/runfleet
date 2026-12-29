@@ -22,7 +22,7 @@ from runfleet.ui.screens.job_detail import gpu_lines, job_box_lines, resources_l
 from runfleet.ui.widgets.fleet_view import columns_for, host_row
 from runfleet.ui.widgets.gpu_panel import gpu_panel_lines
 from runfleet.ui.widgets.gpus_view import job_row, task_short_name, ws_row
-from runfleet.ui.widgets.host_card import MAX_GPU_LINES, card_lines, card_title, is_cluster
+from runfleet.ui.widgets.host_card import card_lines, card_title, is_cluster
 from runfleet.ui.widgets.job_preview import gpu_line, log_lines, meta_line, wrap_parts
 from runfleet.ui.widgets.job_table import RowContext, fit_columns, job_cells, layout, node_reason
 from runfleet.ui.widgets.node_table import gpu_totals, states_text
@@ -82,12 +82,12 @@ def test_workstation_card_lines_and_auth_error() -> None:
     assert "cpu" not in text                                        # host line gives way to the error
 
 
-def test_workstation_card_caps_gpu_lines() -> None:
+def test_workstation_card_keeps_every_gpu_for_scrolling() -> None:
     qs = _states()["labstation"]
     gpus = tuple(dataclasses.replace(qs.snapshot.gpus[0], index=i) for i in range(10))   # type: ignore[union-attr]
     qs.snapshot = dataclasses.replace(qs.snapshot, gpus=gpus)                              # type: ignore[arg-type]
     text = _plain(card_lines(qs, T0, width=56))
-    assert f"+{10 - MAX_GPU_LINES} more GPUs" in text
+    assert text.count("A6000") == 10
 
 
 def test_card_waiting_and_disabled() -> None:
@@ -276,9 +276,9 @@ def _plan(n: int, skipped: int = 0) -> ActionPlan:
                       f"Cancel {n} jobs on k2?", "2332452  a  R\nthis cannot be undone")
 
 
-def test_plan_body_lists_at_most_eight() -> None:
+def test_plan_body_lists_every_target() -> None:
     body = plan_body(_plan(11, skipped=1), {}, T0, 70, multi_host=False).plain
-    assert body.count("(no longer known)") == 8 and "+3 more" in body
+    assert body.count("(no longer known)") == 11 and "2332462" in body
     assert "skipped 90: job already ended" in body
     assert "this cannot be undone" in body and "2332452  a  R" not in body   # target lines come from the UI
     assert "will run on k2:  scancel 2332452" in body

@@ -361,6 +361,13 @@ class LogView(Widget):
 
     def on_resize(self) -> None:
         self._render_live()
+        # Shrinking the summary log moves its bottom, even with no new stream data.
+        if self.follow:
+            self.call_after_refresh(self._follow_after_resize)
+
+    def _follow_after_resize(self) -> None:
+        if self.is_mounted and self.follow:
+            self.richlog.scroll_end(animate=False, immediate=True)
 
 
 class LogFollower:

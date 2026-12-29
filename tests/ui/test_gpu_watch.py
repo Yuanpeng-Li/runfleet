@@ -495,6 +495,15 @@ async def test_watches_list_fits_a_short_terminal() -> None:
         assert menu.highlighted == 9
         assert foot.region.bottom <= box.region.bottom - 1 and menu.region.bottom <= foot.region.y
         assert menu.scroll_y > 0                                             # scrolled to the last watch
+        menu.scroll_home(animate=False)
+        await pilot.pause()
+        screen.refill()
+        await pilot.pause()
+        assert menu.highlighted is None and menu.scroll_y == 0  # no hidden watch to delete after a scroll
+        screen.action_remove_watch()
+        assert len(app.alerts.gpu_watches) == 10
+        await pilot.press("j")
+        assert menu.highlighted == 0
 
 
 async def test_a_watch_of_a_removed_host_says_so_in_notifications() -> None:

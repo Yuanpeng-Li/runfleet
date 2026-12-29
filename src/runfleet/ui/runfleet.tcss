@@ -71,8 +71,9 @@ DataTable > .datatable--header-hover { background: $rf-hover; }
 #jobs-body { height: 1fr; layout: vertical; }
 JobsView.-side #jobs-body { layout: horizontal; }
 JobsView.-side #jobs-table { width: 62%; }
+#preview { height: 8; scrollbar-size-vertical: 1; }
+JobsView.-short #preview { height: 2; }
 JobsView.-side #preview { width: 1fr; height: 1fr; border-left: solid $rf-border; padding: 0 1; }
-#preview { height: 8; background: ansi_default; }
 FilterBar { background: $rf-hover; }
 
 /* ---- detail screens ------------------------------------------------------------------- */
@@ -116,6 +117,8 @@ ModalScreen { background: transparent; align: center middle; }   /* no backdrop:
     max-width: 96%;
     height: auto;
     max-height: 90%;
+    overflow-y: auto;        /* a long prompt, note or error must never clip the controls below it */
+    scrollbar-size-vertical: 1;
 }
 #help-box { width: 116; }
 #confirm-box { width: 78; }
@@ -141,25 +144,46 @@ ModalScreen { background: transparent; align: center middle; }   /* no backdrop:
 Toast { max-width: 70; }
 
 /* ---- job detail ----------------------------------------------------------------------- */
-#summary-top { height: auto; }
+#summary-top { height: auto; layout: horizontal; max-height: 70%; }
 #summary-top > #job-box { width: 1fr; height: auto; min-height: 10; }
 #summary-top > #right-col { width: 1fr; height: auto; }
 #right-col > .box { width: 1fr; }
-#summary-log { height: 1fr; min-height: 6; }
-#summary-compact { height: auto; }
-JobDetailScreen.-compact #summary-top { display: none; }
-#steps-table { height: auto; max-height: 14; }
+#summary-log { height: 1fr; min-height: 5; }
+#summary-compact { height: auto; max-height: 60%; }
+#summary-stack.-sized > #summary-top, #summary-stack.-sized > #summary-compact { max-height: 100%; }
+#summary-stack.-sized #summary-top > #job-box,
+#summary-stack.-sized #summary-top > #right-col,
+#summary-stack.-sized #right-col > .box { height: 1fr; min-height: 3; }
+#steps-table { height: auto; min-height: 3; max-height: 65%; }
+#steps-stack.-sized > #steps-table { max-height: 100%; }
 #why { height: auto; }
 #raw-text { padding: 0 1; }
+#procs-info { height: auto; max-height: 50%; scrollbar-size-vertical: 1; }
+#procs-stack.-sized > #procs-info { max-height: 100%; }
+#procs-table { border-top: solid $rf-rule; }
+
+/* The shared edge under the pointer. Heavy rules take the same space as solid ones. */
+Split > .box.-resize-edge, #procs-table.-resize-edge, #gpus-info.-resize-edge { border-top: heavy $accent; }
+#right-col.-resize-edge > .box { border-left: heavy $accent; }
+JobsView.-side #preview.-resize-edge { border-left: heavy $accent; }
+#preview > .pane-heading { text-overflow: clip; }
+#preview.-resize-edge > .pane-heading { background: $rf-hover; }
 
 /* ---- host detail ---------------------------------------------------------------------- */
+TextPane { scrollbar-size-vertical: 1; }
+TextPane > .pane-heading { dock: top; height: 1; }
+TextPane > Static { text-wrap: nowrap; text-overflow: ellipsis; }
 #ws-layout, #cluster-layout { height: 1fr; }
 #procs-box, #nodes-box { height: 1fr; min-height: 5; }
-#parts-box { height: auto; }
-#parts-box > PartitionTable { height: auto; max-height: 8; }
-#host-box, #ws-conn, #myjobs-box, #caps-box, #onnode-box { height: auto; }
+#parts-box { height: auto; min-height: 5; max-height: 10; }
+#parts-box > PartitionTable { height: 1fr; }
+#onnode-box { height: auto; min-height: 4; max-height: 35%; }
+#myjobs-box, #caps-box, #ws-conn { max-height: 7; }
+#gpu-panel { max-height: 13; }
+#cluster-layout.-sized > .box, #ws-layout.-sized > .box { max-height: 100%; }
 #banner { color: $warning; }
-#myjobs-box, #caps-box { text-wrap: wrap; }
+#host-box > Static, #ws-conn > Static, #myjobs-box > Static, #caps-box > Static,
+#why > Static { text-wrap: wrap; }
 
 /* ---- account usage (§7.17): the boxes are drawn by the screen, one Static ------------- */
 #acct-body { height: 1fr; }
@@ -177,6 +201,6 @@ DataTable, RichLog, VerticalScroll {
     scrollbar-background-active: $rf-panel;
     scrollbar-corner-color: $rf-panel;
 }
-PartitionTable, NodeTable, ProcTable, #steps-table { overflow-x: hidden; }
+
 JobDetailScreen.-narrow #summary-top { layout: vertical; }
 JobDetailScreen.-narrow #summary-top > #job-box, JobDetailScreen.-narrow #summary-top > #right-col { width: 1fr; }

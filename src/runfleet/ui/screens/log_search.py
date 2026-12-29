@@ -18,7 +18,7 @@ from rich.cells import cell_len, get_character_cell_size
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Checkbox, Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -27,7 +27,7 @@ from runfleet.core import logsearch
 from runfleet.core.logsearch import FileOutcome, LogHit, LogQuery, LogSearchResult, SearchPlan
 from runfleet.models import ConnState
 from runfleet.ui import keymap, theme
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import DialogList, dialog_list_room
 from runfleet.util import humanize
 
 BOX_W = 120                      # = #ls-box width (runfleet.tcss)
@@ -204,7 +204,7 @@ class LogSearchScreen(ModalScreen[str | None]):
     BINDINGS = keymap.bindings("log_hits")
     HELP_CONTEXT = "log_hits"
     DEFAULT_CSS = f"""
-    #ls-summary {{ height: auto; margin: 0 0 1 0; }}
+    #ls-info {{ height: auto; max-height: 4; margin-bottom: 1; }}
     #ls-list, #ls-list:focus {{
         border: none; background: transparent; padding: 0; height: auto; max-height: {LIST_ROWS};
     }}
@@ -229,8 +229,9 @@ class LogSearchScreen(ModalScreen[str | None]):
                                 f"{self.query_.describe()}")
         box.border_subtitle = "↵ open in the log viewer · / edit search · esc close"
         with box:
-            yield Static("", id="ls-summary")
-            yield OptionList(id="ls-list")
+            with VerticalScroll(id="ls-info"):
+                yield Static("", id="ls-summary")
+            yield DialogList(id="ls-list")
 
     def on_mount(self) -> None:
         store = self.rf.store

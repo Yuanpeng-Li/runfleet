@@ -28,8 +28,9 @@ from typing import Any, Literal
 
 from rich.style import Style
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
-from textual.containers import VerticalScroll
+from textual.geometry import Region
 from textual.widgets import Static
 
 from runfleet.config import format_duration
@@ -41,6 +42,7 @@ from runfleet.ui.messages import FleetChanged, ScopeChanged
 from runfleet.ui.screens import FleetScreen
 from runfleet.ui.widgets.header import FleetHeader, _click
 from runfleet.ui.widgets.hintbar import HintBar
+from runfleet.ui.widgets.panes import Draggable
 from runfleet.ui.widgets.host_card import is_cluster
 from runfleet.ui.widgets.job_table import fit_columns
 from runfleet.util import cost as costs
@@ -121,7 +123,7 @@ def _section_label(section: str | None) -> str:
     return ""
 
 
-def error_lines(errors: Sequence[HostError], now: datetime, width: int, *, limit: int = 3) -> list[Text]:
+def error_lines(errors: Sequence[HostError], now: datetime, width: int, *, limit: int | None = None) -> list[Text]:
     """One red line per failing section, worded from the classified error (never raw stderr): `sreport: slurmdbd
     unreachable · 12m ago · r retries`, `sacct refused the date range · …`. Repeats (one per sacct chunk) once."""
     seen: list[str] = []
@@ -131,6 +133,8 @@ def error_lines(errors: Sequence[HostError], now: datetime, width: int, *, limit
         if text not in seen:
             seen.append(text)
     out: list[Text] = []
+    if limit is None:
+        limit = len(seen)
     for i, text in enumerate(seen[:limit]):
         at = next((e.at for e in errors if e.at is not None), None)
         line = Text("✖ " + text, style=theme.error())
@@ -791,8 +795,79 @@ class AccountHeader(FleetHeader):
         return self._join(Text.assemble(left, " " * gap, middle), right, width)
 
 
-class _Body(VerticalScroll, can_focus=False):
-    """The boxes scroll (a tiny terminal) but never take the keys: the screen's bindings move the cursor."""
+@dataclass(frozen=True)
+class _Area:
+    """Coordinates in the drawn Static. Each section owns its top rule and the lines below it."""
+    host: str
+    rollup: bool
+    top: int
+    height: int
+    overflow: int
+
+    @property
+    def key(self) -> tuple[str, bool]:
+        return self.host, self.rollup
+
+
+class _Body(Draggable):
+    """The small-terminal page scrolls once the section under the pointer reaches its edge."""
+
+    def __init__(self, *, id: str) -> None:
+        super().__init__(id=id)
+        self.areas: list[_Area] = []
+        self.sizes: dict[tuple[str, bool], int] = {}
+        self.offsets: dict[str, int] = {}            # account sections; rollups use AccountScreen.box_offset
+
+    @property
+    def custom(self) -> bool:
+        return bool(self.sizes)
+
+    def _edge(self, x: int, y: int) -> int | None:
+        row = y - self.query_one("#acct-boxes").region.y
+        for i, area in enumerate(self.areas[1:]):
+            prev = self.areas[i]
+            if prev.top + prev.height < row <= area.top:
+                return i
+        return None
+
+    def _dimensions(self) -> tuple[list[int], list[int]]:
+        return ([a.height for a in self.areas],
+                [min(a.height, 3 if a.rollup else 1) for a in self.areas])
+
+    def _apply(self, sizes: list[int]) -> None:
+        if isinstance(self.screen, AccountScreen) and (not sizes or len(sizes) == len(self.areas)):
+            self.sizes = {a.key: h for a, h in zip(self.areas, sizes)}
+            self.screen.paint()
+
+    def _wheel(self, event: events.MouseEvent, step: int) -> None:
+        screen = self.screen
+        if not isinstance(screen, AccountScreen):
+            return
+        y = event.screen_y - self.query_one("#acct-boxes").region.y
+        for area in self.areas:
+            if not area.top <= y <= area.top + area.height:
+                continue
+            offsets = screen.box_offset if area.rollup else self.offsets
+            old = offsets.get(area.host, 0)
+            new = max(0, min(old + step, area.overflow))
+            if new == old:
+                return
+            offsets[area.host] = new
+            if area.rollup:
+                n = len(screen.box_data(area.host).accounts())
+                cur = screen.box_cursor.get(area.host, 0)
+                if cur >= n:   # keep the cursor inside the rollup when the wheel moves it off-screen
+                    screen.box_cursor[area.host] = max(n + new, min(cur, n + new + area.height - 3))
+            event.stop()
+            event.prevent_default()
+            screen.paint()
+            return
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        self._wheel(event, 1)
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        self._wheel(event, -1)
 
 
 class AccountScreen(FleetScreen):
@@ -937,7 +1012,7 @@ class AccountScreen(FleetScreen):
         return ViewOpts(group=self.opts.group, sort=self.opts.sort, reverse=self.opts.reverse,
                         scope=self.opts.scope, narrow=width < NARROW, thresholds=ui.gpu_mem_thresholds)
 
-    def paint(self) -> None:
+    def paint(self, *, reveal: bool = False) -> None:
         if not self.is_mounted:
             return
         self.query_one(AccountHeader).refresh_content()
@@ -960,18 +1035,50 @@ class AccountScreen(FleetScreen):
             heights.append({r: base + r - (1 if total and r >= total else 0) for r in range(min(total, MAX_ROLLUP) + 1)})
         foot = self._foot(datas, [Placement("full")] * len(datas), o)
         budget = height - (1 if foot.plain.strip() or len(datas) > 1 else 0)
-        self._placements = plan_layout(heights, totals, budget, self.focus_idx, layout_rank(datas)) if datas else []
+        placements = plan_layout(heights, totals, budget, self.focus_idx, layout_rank(datas)) if datas else []
+        body = self.query_one(_Body)
+        # The set of drawn sections changes as boxes expand, collapse and fold.
+        if [p.mode for p in placements] != [p.mode for p in self._placements]:
+            body._finish()
+            body.sizes.clear()
+        self._placements = placements
+        body.areas.clear()
         lines: list[Text] = []
         for i, (d, p) in enumerate(zip(datas, self._placements, strict=True)):
             focused = i == self.focus_idx
             if p.mode == "fold":
                 continue
+            rows = p.rows
             if p.mode == "compact":
                 secs = compact_sections(d, o, now, inner)
             else:
-                cur = self._clamp(d, o, p.rows)    # kept for every box; drawn (▶) in the focused one only
-                secs = box_sections(d, o, now, inner, rows=p.rows, cursor=cur if focused or len(datas) == 1 else None,
+                room = body.sizes.get((d.host, True))
+                if room is not None and totals[i]:
+                    # One line for headings, and one for the count if some rows are hidden.
+                    rows = totals[i] if totals[i] + 1 <= room else max(1, room - 2)
+                cur = self._clamp(d, o, rows)
+                secs = box_sections(d, o, now, inner, rows=rows, cursor=cur if focused else None,
                                     offset=self.box_offset.get(d.host, 0))
+            top = len(lines)
+            for j, sec in enumerate(secs):
+                capacity = body.sizes.get((d.host, bool(j)), len(sec.lines))
+                if j:
+                    overflow = totals[i] - rows
+                    capacity = max(capacity, len(sec.lines))
+                else:
+                    overflow = max(0, len(sec.lines) - capacity)
+                    off = min(overflow, body.offsets.get(d.host, 0))
+                    if reveal and focused:
+                        selected = next((k for k, line in enumerate(sec.lines) if line.plain.startswith("▶")), None)
+                        if selected is not None:
+                            off = max(selected - capacity + 1, min(selected, off))
+                    body.offsets[d.host] = off
+                    if overflow:
+                        count = Text(f"↑{off} ↓{overflow - off}", style=theme.muted())
+                        sec = dataclasses.replace(sec, lines=sec.lines[off:off + capacity], right=count)
+                body.areas.append(_Area(d.host, bool(j), top, capacity, overflow))
+                top += capacity + 1
+                secs[j] = dataclasses.replace(sec, lines=sec.lines + [Text()] * (capacity - len(sec.lines)))
             box = draw(secs, width, focused=focused and len(datas) > 1)
             if d.stale_at is not None:
                 for line in box[1:-1]:
@@ -982,7 +1089,14 @@ class AccountScreen(FleetScreen):
             lines.append(render.fit(foot, width))
         if not datas and not foot.plain.strip():
             lines.append(Text(" no hosts in scope", style=theme.dim()))
-        self.query_one("#acct-boxes", Static).update(Text("\n").join(lines))
+        # A transient scrollbar during a resize must never wrap a border onto a second
+        # line. Mouse hit-testing and cursor reveal both index these exact rows.
+        boxes = self.query_one("#acct-boxes", Static)
+        boxes.styles.width = width
+        boxes.update(Text("\n").join(lines))
+        if reveal:
+            selected = next((i for i, line in enumerate(lines) if line.plain.startswith("│▶")), 0)
+            self.call_after_refresh(body.scroll_to_region, Region(0, selected, 1, 1), animate=False)
 
     def _foot(self, datas: Sequence[BoxData], placements: Sequence[Placement], o: ViewOpts) -> Text:
         """`vega: usage only (collapsed, ↓) · labstation, lynx: workstations, no scheduler accounting`."""
@@ -1083,6 +1197,19 @@ class AccountScreen(FleetScreen):
         d = self.box_data(host)
         return len(d.accounts()) + len(rollup_rows(d, self._opts()))
 
+    def action_reset_layout(self) -> None:
+        self.query_one(_Body).sizes.clear()
+        self.paint(reveal=True)
+
+    def action_page(self, step: int) -> None:
+        host = self._focused_host()
+        if host is None:
+            return
+        rows = next((a.height - 2 for a in self.query_one(_Body).areas if a.host == host and a.rollup), 1)
+        cur = self.box_cursor.get(host, 0)
+        self.box_cursor[host] = max(0, min(cur + step * max(1, rows), self._box_rows(host) - 1))
+        self.paint(reveal=True)
+
     def action_cursor(self, step: int) -> None:
         """`j` / `k`: the next / previous row of the focused box; past its last (first) row on to the next
         (previous) box."""
@@ -1098,23 +1225,23 @@ class AccountScreen(FleetScreen):
                 self.focus_idx = nxt
                 other = self.hosts[nxt]
                 self.box_cursor[other] = 0 if step > 0 else max(0, self._box_rows(other) - 1)
-            self.paint()
+            self.paint(reveal=True)
             return
         self.box_cursor[host] = cur
-        self.paint()
+        self.paint(reveal=True)
 
     def action_edge(self, end: int) -> None:
         host = self._focused_host()
         if host is None:
             return
         self.box_cursor[host] = max(0, self._box_rows(host) - 1) if end > 0 else 0
-        self.paint()
+        self.paint(reveal=True)
 
     def action_box(self, step: int) -> None:
         if self.hosts:
             self.focus_chosen = True
             self.focus_idx = (self.focus_idx + step) % len(self.hosts)
-            self.paint()
+            self.paint(reveal=True)
 
     def available_windows(self) -> list[UsageWindow]:
         """7d · 30d · 90d, and period when some cluster in scope has one (§7.17: unavailable ones are skipped)."""

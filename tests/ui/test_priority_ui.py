@@ -92,9 +92,9 @@ async def test_job_detail_shows_the_priority_box(make_app: Any) -> None:
         for _ in range(6):
             await pilot.pause(0.05)
         assert isinstance(app.screen, JobDetailScreen)
-        box = app.screen.query_one("#gpu-box", Static)
+        box = app.screen.query_one("#gpu-box")
         assert str(box.border_title).startswith("Priority · sprio")
-        text = str(box.render())
+        text = str(box.query_one(".pane-text", Static).render())
         assert "3,000 / 100,000" in text and "◀ dominates" in text and "fairshare 0.03" in text
         assert "n/a — job pending" not in text
 
@@ -107,7 +107,7 @@ async def test_compact_detail_and_preview_carry_one_line(make_app: Any) -> None:
         app.open_job(PENDING)
         for _ in range(6):
             await pilot.pause(0.05)
-        compact = str(app.screen.query_one("#summary-compact", Static).render())
+        compact = str(app.screen.query_one("#summary-compact .pane-text", Static).render())
         assert "prio 3,017 · fairshare dominates · fairshare 0.03" in compact
     app, svc = make_app()
     _pending(svc, _evidence())
@@ -118,7 +118,7 @@ async def test_compact_detail_and_preview_carry_one_line(make_app: Any) -> None:
         app.screen.query_one(JobTable).move_to_key(str(PENDING))
         for _ in range(6):
             await pilot.pause(0.05)
-        assert "prio 3,017 · fairshare dominates · fairshare 0.03" in str(view.preview.render())
+        assert "prio 3,017 · fairshare dominates · fairshare 0.03" in str(view.preview.body.render())
     app, svc = make_app()
     _pending(svc, None)                                     # no evidence: no line
     async with app.run_test(size=(120, 35)) as pilot:
@@ -128,4 +128,4 @@ async def test_compact_detail_and_preview_carry_one_line(make_app: Any) -> None:
         app.screen.query_one(JobTable).move_to_key(str(PENDING))
         for _ in range(6):
             await pilot.pause(0.05)
-        assert "prio " not in str(view.preview.render())
+        assert "prio " not in str(view.preview.body.render())

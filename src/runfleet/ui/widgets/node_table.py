@@ -17,6 +17,7 @@ from textual.widgets import DataTable
 from runfleet.models import Job, Node, NodeJob, PartitionSummary, StateGroup
 from runfleet.ui import render, theme
 from runfleet.ui.widgets.job_table import ClickTable, fit_columns
+from runfleet.ui.widgets.panes import TextPane
 from runfleet.util import humanize
 from runfleet.util.slurmfmt import node_free
 
@@ -106,18 +107,22 @@ def jobs_cell(node: Node, mine: Sequence[Job], width: int, now: datetime) -> Tex
 _OCC_COLS = (("job", "JOB", 12), ("user", "USER", 11), ("real", "NAME", 19), ("account", "ACCOUNT", 15),
              ("part", "PARTITION", 13), ("gpu", "GPU", 5), ("time", "ELAPSED / LIMIT", 20), ("left", "LEFT", 9),
              ("name", "JOB NAME", 12))
-OCC_MAX_ROWS = 8
 
 
-def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool = False,
-                   max_rows: int = OCC_MAX_ROWS) -> tuple[list[Text], str]:
+def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool = False) -> tuple[list[Text], str]:
     """The jobs on one node (every user, §5.2.9), own jobs first and then by time left.
     The panel subtitle shows current availability or the earliest time limit among GPU jobs."""
+    lines, subtitle, _ = _occupants(node, width, now, hidden)
+    return lines, subtitle
+
+
+def _occupants(node: Node | None, width: int, now: datetime, hidden: bool) -> tuple[list[Text], str, list[str]]:
+    """Lines, availability and the full (untruncated) job ids in display order."""
     if node is None:
-        return [Text("no node selected", style=theme.dim())], ""
+        return [Text("no node selected", style=theme.dim())], "", []
     seen = node.jobs_seen(now)
     if seen is None:
-        return [Text(f"reading who runs on {node.name}…", style=theme.dim())], ""
+        return [Text(f"reading who runs on {node.name}…", style=theme.dim())], "", []
     shift = (now - node.jobs_at).total_seconds() if node.jobs_at is not None else 0.0
     cols = fit_columns(_OCC_COLS, width, drop=("account", "real", "part", "time"), flex="name")
     head = Text()
@@ -129,7 +134,7 @@ def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool
         return j.left_s - shift if j.left_s is not None else float("inf")
 
     jobs = sorted(seen, key=lambda j: (not j.mine, left_of(j), j.job_id))
-    for j in jobs[:max_rows]:
+    for j in jobs:
         elapsed = j.elapsed_s + shift if j.elapsed_s is not None else None
         left = max(0.0, left_of(j)) if j.left_s is not None else None
         gpus = Text(_gpus(j.gpus, j.gpus_exact) if j.gpus != 0 else humanize.NONE,
@@ -149,13 +154,12 @@ def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool
         for key, _label, w in cols:
             row.append_text(render.fit(_cut(cells[key], w), w))
         lines.append(render.fit(row, width))
-    if len(jobs) > max_rows:
-        lines.append(Text(f"+{len(jobs) - max_rows} more", style=theme.muted()))
     if not jobs:
         lines = [Text(f"no running jobs on {node.name}", style=theme.dim())]
     if hidden:
-        lines.append(Text("this cluster hides other users' jobs (PrivateData=jobs): only yours are listed",
-                          style=theme.dim()))
+        note = ("this cluster hides other users' jobs (PrivateData=jobs): only yours are listed"
+                if width >= 79 else "PrivateData=jobs · only your jobs are listed")
+        lines.append(Text(note, style=theme.dim()))
     used, total, _label = gpu_totals(node)
     if used is None:
         sub = "GPU usage unknown"
@@ -171,7 +175,46 @@ def occupant_lines(node: Node | None, width: int, now: datetime, *, hidden: bool
         sub = ""
     if shift >= 90:
         sub = (sub + " · " if sub else "") + f"as of {humanize.age(shift)} ago"
-    return lines, sub
+    return lines, sub, [j.job_id for j in jobs]
+
+
+class NodeJobs(TextPane):
+    """All occupants of one node. Only the viewport is bounded, never the rows themselves."""
+
+    _node: str | None = None
+    _ids: list[str] = []
+
+    def on_mount(self) -> None:
+        self.watch(self, "scroll_y", self._title, init=False)
+
+    def on_resize(self) -> None:
+        self._title()
+
+    def _title(self) -> None:
+        title = f"Jobs on {self._node}" if self._node is not None else "Jobs on the node"
+        rows = self.page_rows
+        if len(self._ids) > rows:
+            first = min(len(self._ids), self.scroll_offset.y + 1)
+            last = min(len(self._ids), first + rows - 1)
+            shown = f"{first}–{last}" if first != last else str(first)
+            title += f" ({shown}/{len(self._ids)})"
+        self.border_title = title
+
+    def show(self, node: Node | None, now: datetime, *, hidden: bool) -> None:
+        name = node.name if node is not None else None
+        lines, sub, ids = _occupants(node, self.size.width or self.app.size.width - 4, now, hidden)
+        # A newly arriving job above the viewport must not displace the one being read.
+        offset = self.scroll_offset.y
+        if self._node != name or not ids:
+            self.scroll_home(animate=False, immediate=True)
+        elif 0 < offset < len(self._ids) and ids != self._ids and self._ids[offset] in ids:
+            self.scroll_to(y=ids.index(self._ids[offset]), animate=False)
+        self._node, self._ids = name, ids
+        self.border_subtitle = sub
+        for line in lines:
+            line.rstrip()  # leave the final cell of padding for the scrollbar
+        self.update(Text("\n").join(lines[1:] if ids else lines), heading=lines[0] if ids else None)
+        self._title()
 
 
 def _cut(text: Text, width: int) -> Text:
@@ -213,6 +256,7 @@ class PartitionTable(ClickTable):
         """Rebuild only when the rows changed, then put the cursor on `selected` (the screen's partition). Never
         emits RowHighlighted: the screen reacts only to the user moving the cursor (a rebuild that restored the old
         cursor row used to re-select the previous partition, which rebuilt again — an endless loop)."""
+        keep, position = self.cursor_key, self.capture_scroll()
         self._layout()
         widths = {k: w for k, _l, w in self.cols}
         signature = (tuple(self.cols), tuple(parts))
@@ -223,6 +267,8 @@ class PartitionTable(ClickTable):
         with self.prevent(DataTable.RowHighlighted):
             self._rebuild(parts, widths)
         self.select(selected)
+        if keep is not None and selected == keep:
+            self.restore_scroll(position)
 
     def _rebuild(self, parts: Sequence[PartitionSummary], widths: dict[str, int]) -> None:
         self.clear()
@@ -261,6 +307,8 @@ class NodeTable(ClickTable):
                 self.add_column(Text(label, style="bold"), key=key, width=w)
 
     def show(self, nodes: Sequence[Node], jobs: Sequence[Job], *, free_only: bool, now: datetime) -> int:
+        keep = self.cursor_key
+        position = self.capture_scroll()
         self._layout(nodes)
         widths = {k: w for k, _l, w in self.cols}
         by_node: dict[str, list[Job]] = {}
@@ -274,8 +322,10 @@ class NodeTable(ClickTable):
                 continue
             used, total, label = gpu_totals(node)
             rows.append((node, used, total, label))
-        keep = self.cursor_key
-        self.clear()
+        order = [r[0].name for r in rows]
+        rebuild = order != self.order or self.row_count != len(order)
+        if rebuild:
+            self.clear()
         for node, used, total, label in rows:
             cpu = (f"{node.cpus_alloc}/{node.cpus_idle}/{node.cpus_total}"
                    if node.cpus_total is not None else humanize.NA)
@@ -287,8 +337,13 @@ class NodeTable(ClickTable):
             cells = {"node": Text(humanize.truncate_left(node.name, widths["node"] - 1)), "state": node_state_text(node), "cpu": Text(cpu, style=theme.muted()),
                      "mem": Text(mem, style=theme.muted()), "gpu": gpu, "type": Text(label, style=theme.muted()),
                      "jobs": my}
-            self.add_row(*[_cut(cells[k], widths[k]) for k, _l, _w in self.cols], key=node.name)
-        self.order = [r[0].name for r in rows]
-        if keep in self.order:
-            self.move_cursor(row=self.order.index(keep))
+            if rebuild:
+                self.add_row(*[_cut(cells[k], widths[k]) for k, _l, _w in self.cols], key=node.name)
+            else:
+                for key, _label, w in self.cols:
+                    self.update_cell(node.name, key, _cut(cells[key], w))
+        self.order = order
+        if rebuild and keep in self.order:
+            self.move_cursor(row=self.order.index(keep), animate=False, scroll=False)
+            self.restore_scroll(position)
         return len(rows)

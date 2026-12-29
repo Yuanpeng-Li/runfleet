@@ -360,6 +360,13 @@ class SettingsScreen(ModalScreen[None]):
             self.selected[self.section] = max(0, min(n - 1, self.selected[self.section] + step))
         self.redraw()
 
+    def action_page(self, step: int) -> None:
+        height = self.query_one(SettingsPanel).size.height
+        self.action_cursor(step * max(1, height - (7 if height < 18 else 10) - 1))
+
+    def action_edge(self, step: int) -> None:
+        self.action_cursor(step * self._count())
+
     def action_activate(self) -> None:
         if self.section == "hosts":
             row = self._current_row()

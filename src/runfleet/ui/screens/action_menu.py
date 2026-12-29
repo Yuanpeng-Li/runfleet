@@ -22,6 +22,7 @@ from textual.widgets.option_list import Option
 from runfleet.backends.base import ActionSpec
 from runfleet.models import ActionResult
 from runfleet.ui import keymap, theme
+from runfleet.ui.screens import ActionList, dialog_list_room
 from runfleet.util import humanize
 
 
@@ -84,7 +85,7 @@ class ActionMenuScreen(ModalScreen[str | None]):
         box.border_title = self.title_text or f"Actions · {self.n_targets} target{'s' if self.n_targets != 1 else ''}"
         box.border_subtitle = self.subtitle_text or ("↵ / key run · esc close" if self.keys else "↵ run · esc close")
         with box:
-            yield OptionList(*[Option(option_text(s, self.shown_key.get(s.id), pad=bool(self.keys)), id=s.id,
+            yield ActionList(*[Option(option_text(s, self.shown_key.get(s.id), pad=bool(self.keys)), id=s.id,
                                       disabled=s.disabled_reason is not None) for s in self.specs], id="menu")
 
     def on_mount(self) -> None:
@@ -93,10 +94,18 @@ class ActionMenuScreen(ModalScreen[str | None]):
         if not found:
             return
         menu = found.first()
+        self._fit_list()
         menu.focus()
         enabled = [i for i, s in enumerate(self.specs) if s.disabled_reason is None]
         if enabled:
             menu.highlighted = enabled[0]
+
+    def on_resize(self) -> None:
+        self._fit_list()
+
+    def _fit_list(self) -> None:
+        for menu in self.query(OptionList):
+            menu.styles.max_height = dialog_list_room(self.app.size.height, 16)
 
     def pick(self, action_id: str | None) -> None:
         if self.picked:
@@ -171,7 +180,7 @@ def result_lines(results: Sequence[ActionResult]) -> Text:
         out.append(head)
         for line in r.details:
             out.append(Text(f"    {line}", style=theme.muted()))
-        for line in (r.stderr or "").splitlines()[:20]:
+        for line in (r.stderr or "").splitlines():
             out.append(Text(f"    {line}", style=theme.warn()))
     if not out:
         out.append(Text("no actions in this session", style=theme.dim()))
@@ -182,7 +191,7 @@ class ActionLogScreen(ModalScreen[None]):
     BINDINGS = keymap.bindings("modal")
     HELP_CONTEXT = "modal"
     DEFAULT_CSS = """
-    ActionLogScreen VerticalScroll { height: auto; max-height: 30; }
+    ActionLogScreen VerticalScroll { height: auto; max-height: 1fr; }
     """
 
     def __init__(self, results: Sequence[ActionResult]) -> None:

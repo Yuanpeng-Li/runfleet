@@ -137,6 +137,10 @@ class HelpScreen(ModalScreen[None]):
         search.focus()
         self._refresh_body("")
 
+    def on_resize(self) -> None:
+        for search in self.query(Input):
+            self._refresh_body(search.value)
+
     def on_input_changed(self, event: Input.Changed) -> None:
         # The focused search box consumes printable keys, so `?` cannot be a binding here: `?` (never part of a key
         # search) toggles the overlay closed. `q` does not: "qos" / "queue" are searches, and closing on their first
@@ -156,6 +160,10 @@ class HelpScreen(ModalScreen[None]):
             recent = recent if isinstance(recent, (int, float)) else 86400
             body = Text("\n").join([body, Text(""), legend(self.legend_contexts, width, humanize.window(recent))])
         self.query_one("#help-body", Static).update(body)
+
+    def action_page(self, step: int) -> None:
+        panel = self.query_one("#help-scroll")
+        panel.scroll_relative(y=step * max(1, panel.size.height - 1), animate=False)
 
     def action_close(self) -> None:
         self.dismiss(None)

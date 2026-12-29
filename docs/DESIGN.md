@@ -380,6 +380,7 @@ src/runfleet/
               gpus_view.py gpu_panel.py proc_table.py node_table.py log_view.py filter_bar.py
               attach_panel.py (Attach status line + live GPU rows, §7.16)
               fleet_panel.py (roomy Fleet view: free GPUs by type + what changed, §7.4)  [WP3]
+              panes.py (scrollable text, draggable borders and shared panel sizing, §7.4)
               row_links.py (clickable lines of the cards and the fleet panel, underlined under the mouse)
   agent/
     __init__.py          `runfleet agent …`: read-only, cache-first view of the fleet for AI agents (§8.7)  [WP4]
@@ -3091,8 +3092,9 @@ host detail is open** (`slurm.occupants` is a focused-only cadence group, §5.4)
   other users with the GPUs they hold there (`bob×4 · carol×3 +1`, most GPUs first; ends in `+N` when it does not
   fit). Without a reading it falls back to the user's own jobs. A panel under the table lists the jobs on the node
   under the cursor: JOB, USER, NAME (GECOS), ACCOUNT, PARTITION, GPU, ELAPSED / LIMIT, LEFT, JOB NAME — own jobs
-  first, then the one that ends soonest; ≤ 8 rows then `+N more`; columns dropped when narrow (account, name,
-  partition, time). Times move on from `jobs_at`. Subtitle: `N GPUs free now`, or on a full node
+  first, then the one that ends soonest. The panel scrolls through every job under a fixed heading. Its title
+  reports the visible range on overflow. Refreshes keep the top visible job by id and a new node starts at the top.
+  Narrow displays drop columns (account, name, partition, time). Times move on from `jobs_at`. Subtitle: `N GPUs free now`, or on a full node
   `next GPU job time limit in 2h17m` (a job whose split is unknown counts as holding GPUs),
   plus `as of 2m ago` once a reading is ≥ 90 s old.
   With `PrivateData=jobs` in `caps.slurm_config` the panel says only the user's jobs are listed.
@@ -3800,7 +3802,7 @@ added; `tests/integration/test_signal_script.py` runs the real one.
 1. UI asks `service.actions_for(marked_or_cursor_keys)` → `ActionSpec`s; the action menu (`x`) lists enabled ones
    first and disabled ones greyed with their reason. `ctrl+k` selects `task.terminate` for tasks or an action
    whose ID ends in `.cancel` for jobs. If several IDs match, the user picks one before confirmation.
-2. `service.plan(...)` → one `ActionPlan` per host. **ConfirmScreen** shows title, targets (≤ 8 listed, "+N more"),
+2. `service.plan(...)` → one `ActionPlan` per host. **ConfirmScreen** shows title, all targets in a scrolling list,
    skipped targets with reasons, the exact `preview`, params (escalate checkbox, grace seconds), and *Cancel* (default
    focus) / *Confirm* (`y`). Changing a param calls `service.plan(...)` again (pure, synchronous) and replaces the
    preview. Marked jobs on several hosts → one dialog with per-host groups.
@@ -3862,7 +3864,7 @@ in §10.2 pins them.
 
 **A. Fleet view (default start screen)** — card grid, two cards per row (each half of the width left of the
 reserved scrollbar column), cards sized to content (Slurm 6 lines + extra free-GPU lines, workstation #GPUs + 3 lines,
-capped at 8 GPUs then "+N more"). Free-GPU counts include nodes planned for pending jobs (vega `mixed-`), marked in the
+with extra GPU rows accessible by scrolling). Free-GPU counts include nodes planned for pending jobs (vega `mixed-`), marked in the
 host screen. This fleet stays compact at 120×35 (tier T0, §7.4): lynx's cached card takes 5 lines, which leaves 8 spare
 rows, one short of the roomy gate; the demo fleet (lynx without a cache) is roomy at this size, rows [10, 10, 6].
 
@@ -4355,6 +4357,15 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
 ```
 
 ### 7.4 Responsive rules
+- **Panel borders** (`ui/widgets/panes.py`). A `Split` uses the existing borders or the preview title as a handle.
+  Dragging trades cells between neighbouring panels. If a neighbour reaches its minimum the next panel can give up
+  space. A page scrolls when the minimum heights exceed the viewport. `pane_sizes` in `ui.json` records each
+  split's axis, visible children, viewport and sizes on release. Resizing the terminal scales them to fit.
+  `=` restores automatic sizing. Account uses the same mouse capture for its drawn sections and keeps sizes
+  until the grouping of expanded and collapsed boxes changes.
+- **Scrolling**. The wheel scrolls the pane under the pointer. At an edge it can continue into the surrounding
+  page. In detail screens, `Tab` and `Shift+Tab` cycle focus through tables and reading panes. In the main views,
+  `Shift+PgUp` and `Shift+PgDn` scroll Fleet activity, the Jobs preview or GPU notes while keeping the selection.
 - Header: full form ≥ 110 columns; < 110 drops ages; < 90 shows dots + names only; < 70 dots with numbers (`●1 ●2 ◐3`).
 - Fleet: cards when width ≥ 100 (2 per row ≥ 120, 3 per row ≥ 180); table otherwise. `#fleet-cards` always reserves
   its scrollbar column (`scrollbar-gutter: stable`) and card text is fitted to `(W − 1) // cols − 4` cells, never
@@ -4365,12 +4376,13 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
   - *Shapes* (content lines, borders excluded): no snapshot (3, 3, 0); Slurm `t0 = 5 + F`, `t1 = 4 + F`, cap 12, with F
     = the lines of the free-GPU block for the partition names and totals with everything free and planned (the widest
     text they can produce), or for today's numbers when those take more (a partition too wide for the block even alone
-    folds the widest text into one `+N more` line, its smaller numbers fit on a second); workstation `t0 = G + 3`, `t1 = G + 1`, cap 8, G = GPU lines (≤ 8, + 1 for "+N more", 1
-    without GPUs). F and G are per-host high-water marks for the session, reset only when Settings changes the host set
+    folds the widest text into one `+N more` line, its smaller numbers fit on a second). Workstations use
+    `t0 = G + 3`, `t1 = G + 1`, cap 8. G budgets one to nine GPU lines and the card scrolls through every GPU.
+    F and G are per-host high-water marks for the session, reset only when Settings changes the host set
     or order; so a re-plan happens only on a resize, a host-set change, a shape change (first snapshot, more GPUs, a new
     partition name or total) or the palette switch.
   - *Gate*: `W ≥ 100`, view height `H ≥ 32`, card inner width ≥ 52 and `spare = H − Σ(base_row + 2) ≥ 3 × rows`
-    (base_row = the tallest `t0` in the row); otherwise T0, today's code path unchanged. ui.json `fleet_layout =
+    (base_row = the tallest `t0` in the row); otherwise T0. ui.json `fleet_layout =
     "compact"` forces T0 (§7.13).
   - *Allocator*: row caps = the tallest `t1 + cap` in the row (the orphan row at least 24, the panel's room); spare
     rows go round-robin, one per row per pass, top row first, until spent or every row is at its cap. An orphan cell
@@ -4386,9 +4398,8 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
     estimated start, then failures that were resubmitted (§5.2.12, `→ <id> <ST>`); workstation: fresh failures, own running with a hint, own running by GPUs, other users' tasks,
     older failures; CD/CA never, a plain EX task is no failure; ties by job id). Shown grouped failed / running /
     pending (others); with more candidates than rows, array siblings of rank 4/5 fold (`orb-sweep [3-4] ×2`), then
-    `rows − 1` rows and `+N more · R a, next ends in X · PD b · tab: Jobs`; but a card renders every row it lists
-    (`fleet_layout.full_rows`: the rows on screen, or the folded list + 1 when longer; `+N more` only past 400) and
-    the list scrolls (below). Wide template (inner ≥ 72): label 10 |
+    the card renders the complete folded list. `fleet_layout.full_rows` reserves at least the rows on screen
+    and one extra row above the list for a possible error or host metrics. Wide template (inner ≥ 72): label 10 |
     badge 4 | name inner − 55 | detail 20 | GPU% 6 | time 11; narrow: badge 4 | name inner − 34 | detail 16 (running:
     GPUs 9, a space, GPU% 6) | time 11, so `20h39m left` never moves the GPU% column. Folded array tasks are listed in
     task order (`[3,5,12]`). Time cells change once a minute (`<1m`, `33m left`, `2d19h left`, `5h20m up`, `in 35m`, `overdue`, `3h ago`).
@@ -4439,7 +4450,11 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
     the wheel goes on to `#fleet-cards`) or `pgdn`/`pgup` (the selected card); fewer than two rows left to scroll pins
     nothing. `row_keys` / `lines` stay the full lists, a click maps its screen row through `shown_lines()`. The
     bottom border says `↑a ↓b`. Scrolled, a refresh keeps the first keyed row on screen where it was (same key and
-    text: one job can have several activity rows). The panel holds at most 200 activity rows.
+    text: one job can have several activity rows). The panel keeps every activity row in the recent window.
+    `Home` and `End` jump to either edge of a card, and `Shift+Home` and `Shift+End` do the same for activity.
+  - *Compact sizes*. T0 cards use `fleet_compact_sizes` to keep their column and row fractions independent of
+    the roomy layout. A drag redistributes the total height of the compact cards. Each card keeps at least
+    one content row and each column at least 40 cells. Title drags still swap blocks.
   - *Block order*. Drag a block's title to swap it with another block, or press Shift+Left/Right on a host.
     The Fleet view stores host names and the fleet panel (`*`) in `ui.json` under `fleet_order`. Host numbers
     follow configuration order. The narrow table displays the host portion of the same ordering.
@@ -4494,10 +4509,10 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
 | USER | 9 | auto | shown only when other users' rows are visible (`u`) |
 | SUBMIT | 11 | 5 | submit time (relative) |
 
-- Height: < 30 rows → preview collapses to one summary line; < 20 → preview hidden.
-- Job detail Summary below 110×30: one 3-line summary box (who/when/workdir; nodes, CPUs, memory, GPUs with indices;
-  GPU/CPU use and hints) and the live log under it; the full Job/Resources/GPU boxes are hidden (GPU, Steps and Raw tabs
-  keep the details). The title shortens its times (`0:25:06 (0:34:53 left)`) before it cuts the job name.
+- Below 30 rows the stacked preview defaults to a title and one scrolling line. Below 20 rows the preview hides.
+- Job detail Summary below 110×30 uses one scrolling summary box and the live log under it. The box shows the
+  user, times, working directory, allocation, GPU and CPU use, and hints. The GPU, Steps and Raw tabs keep the
+  details. The title shortens its times (`0:25:06 (0:34:53 left)`) before it cuts the job name.
 
 ### 7.5 Jobs table behaviour
 - **Default filter "fresh"**: ACTIVE + QUEUED + anything that ended within `recent_window` (24 h). Failed, cancelled and
@@ -4518,8 +4533,8 @@ exceeds what is left (97 SU)` and an exhausted account `no SU left`, both error-
   in the preview); NODE / REASON of a workstation task says `gpu 0,1`, `2 GPUs` (indices unknown) or `cpu only`.
   Header and status line share one sort-direction helper (▲ ascending, ▼ descending; elapsed/GPUs/GPU%/submit sort
   largest-first by default) and the header arrow is never truncated away.
-- **Preview pane**: one-line metadata, resource line, GPU line, last 4–8 log lines from `peek_log` (requested after
-  1 s of cursor dwell; cached; never a stream). Hidden below 20 rows, one summary line below 30. The metadata line
+- **Preview pane**. A pinned title sits above scrolling metadata, resources, GPU usage, hints and the last log lines
+  from `peek_log` (a cached request after 1 s of cursor dwell). The metadata line
   adds `· 33 SU` (usage-only clusters: `· 33 billing-h`) for a Slurm job with a known cost (Account, §5.2.11).
 - **Cost columns** (Account, §5.2.11; off by default, via `ui.jobs_columns` or Settings): `COLUMNS["su"] =
   Column("su", "SU", 8, 4, "su")`, `COLUMNS["gpuh"] = Column("gpuh", "GPU-h", 7, 4, "gpuh")`, right-aligned. ACTIVE rows
@@ -5252,7 +5267,7 @@ jobs):
 |---|---|
 | `~/.config/runfleet/config.toml` | user config (optional) |
 | `~/.local/state/runfleet/cache.sqlite` | cache (§5.5) |
-| `~/.local/state/runfleet/ui.json` | view, sort, filter text, state preset, grouping, saved Jobs views (`views`, `active_view`, §7.6), theme (auto/dark/light/ansi), Fleet card size (`fleet_layout`: auto/compact), Fleet sizes (`fleet_sizing`: default/auto; `fleet_sizes`: dragged borders, §7.4), watched jobs and the last visit (`watch`, `last_seen`), GPU availability watches (`watches`, §7.14), host detail's other users' processes (`host_others`, default shown) |
+| `~/.local/state/runfleet/ui.json` | view, sort, filter text, state preset, grouping, saved Jobs views (`views`, `active_view`, §7.6), theme (auto/dark/light/ansi), Fleet layout (`fleet_layout`, `fleet_sizing`), dragged borders (`fleet_sizes`, `fleet_compact_sizes`, `pane_sizes`, §7.4), watched jobs and the last visit (`watch`, `last_seen`), GPU availability watches (`watches`, §7.14), host detail's other users' processes (`host_others`, default shown) |
 | `~/.local/state/runfleet/update.json` | update check (§8.6): newest version on main, when asked, the last version announced |
 | `~/.local/state/runfleet/runfleet.log` | rotating log (5 MB × 3); `--debug` raises the level and adds `debug/` raw dumps; `--demo` records carry `[demo]` |
 | `~/.local/state/runfleet/ssh-<host>.log` | `-E` log of master creation / connect / the session ssh (§4.2, §4.8); `.1` holds the previous attempt's |

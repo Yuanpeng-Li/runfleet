@@ -15,8 +15,9 @@ from typing import Any
 
 from rich.cells import cell_len
 from rich.text import Text
-from textual import events
+from textual import events, on
 from textual.binding import Binding
+from textual.geometry import Offset
 from textual.message import Message
 from textual.widgets import DataTable
 from textual.coordinate import Coordinate
@@ -25,6 +26,7 @@ from textual.widgets.data_table import RowKey
 from runfleet.models import Job, JobKind, JobState, StateGroup
 from runfleet.ui import query, render, theme
 from runfleet.ui.query import CostFn, SortColumn, elapsed_s, ended_at, gpuh_value, left_s, su_value
+from runfleet.ui.widgets.panes import limit_wheel
 from runfleet.util import cost as costs
 from runfleet.util import humanize
 from runfleet.util.lineage import EMPTY, Lineage
@@ -388,7 +390,46 @@ def group_cells(group: GroupRow, cols: Sequence[tuple[str, int]], ctx: RowContex
     return tuple(out)
 
 
-class ClickTable(DataTable[Any]):
+class RowTable(DataTable[Any]):
+    """All row tables use Home / End for rows, including the host and Steps tables."""
+
+    BINDINGS = [Binding("home", "first_row", show=False), Binding("end", "last_row", show=False)]
+
+    _visible_rows = 0
+
+    @on(events.MouseScrollUp)
+    @on(events.MouseScrollDown)
+    def _wheel(self, event: events.MouseEvent) -> None:
+        limit_wheel(self, event, self._visible_rows)
+
+    def on_resize(self) -> None:
+        # Only reveal a cursor that was visible before the divider moved. A user
+        # reading another part of the table with the wheel keeps that viewport.
+        rows = self.scrollable_content_region.height - (self.header_height if self.show_header else 0)
+        if 0 < rows <= self.cursor_row - self.scroll_offset.y < self._visible_rows:
+            self.scroll_to(y=self.cursor_row - rows + 1, animate=False, force=True)
+        self._visible_rows = rows
+
+    def capture_scroll(self) -> tuple[Offset, int | None]:
+        """Record the scroll position and, if visible, the cursor's screen row."""
+        offset = self.scroll_offset
+        row = self.cursor_row - offset.y
+        return offset, row if 0 <= row < self._visible_rows else None
+
+    def restore_scroll(self, position: tuple[Offset, int | None]) -> None:
+        """DataTable.clear resets both axes. Preserve the selected row's position across a reorder."""
+        offset, row = position
+        top = offset.y if row is None else max(0, self.cursor_row - row)
+        self.call_after_refresh(self.scroll_to, x=offset.x, y=top, animate=False, force=True)
+
+    def action_first_row(self) -> None:
+        self.move_cursor(row=0)
+
+    def action_last_row(self) -> None:
+        self.move_cursor(row=max(0, self.row_count - 1))
+
+
+class ClickTable(RowTable):
     """Row-cursor DataTable with the §7.9 mouse model: click selects, double-click / enter activates (posts
     ``Activated``), right-click posts ``ContextMenu``. Subclasses provide ``cursor_key``."""
 
@@ -430,12 +471,6 @@ class ClickTable(DataTable[Any]):
         return None if key is None else str(key)
 
     # ------------------------------------------------------------------ row cursor (home/end/page keys, UI-51)
-    def action_first_row(self) -> None:
-        self.move_cursor(row=0)
-
-    def action_last_row(self) -> None:
-        self.move_cursor(row=max(0, self.row_count - 1))
-
     def action_half_page(self, direction: int) -> None:
         step = max(1, (self.size.height - 1) // 2)
         self.move_cursor(row=max(0, min(self.row_count - 1, self.cursor_row + direction * step)))
@@ -473,9 +508,8 @@ def row_key(row: Row) -> str:
 class JobTable(ClickTable):
     """The Jobs view table. Rows are ``Job``s (key ``host:id``) or ``GroupRow`` headers (key ``§…``)."""
 
-    # the focused table sees these before JobsView: same moves as keymap "jobs" (g/home, G/end, ^d/pgdn, ^u/pgup)
-    BINDINGS = [Binding("home", "first_row", show=False), Binding("end", "last_row", show=False),
-                Binding("pagedown", "half_page(1)", show=False), Binding("pageup", "half_page(-1)", show=False)]
+    # The focused table sees these before JobsView: same moves as keymap "jobs" (^d/pgdn, ^u/pgup).
+    BINDINGS = [Binding("pagedown", "half_page(1)", show=False), Binding("pageup", "half_page(-1)", show=False)]
 
     def __init__(self, *, id: str | None = None) -> None:
         super().__init__(id=id, cursor_type="row", show_row_labels=False, cell_padding=0, zebra_stripes=False)

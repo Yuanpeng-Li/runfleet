@@ -24,7 +24,7 @@ from textual.widgets.option_list import Option
 from runfleet.ui import gpu_watch, keymap, theme
 from runfleet.ui.gpu_watch import GpuWatch, Parsed
 from runfleet.ui.messages import FleetChanged
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import ActionList, dialog_list_room
 
 EXAMPLES = "e.g. 2 h200 k2 · 4x a100 k2/gpu-pooling · 1 mig vega · add planned to count backfill-planned GPUs"
 RULE = (f"per node, fresh readings only · fires after {gpu_watch.CONSECUTIVE} readings in a row, then rests "
@@ -161,7 +161,7 @@ class WatchesScreen(ModalScreen[None]):
         box.border_title = "GPU watches"
         box.border_subtitle = "n new · d remove · esc close"
         with box:
-            yield OptionList(id="gw-list")
+            yield ActionList(id="gw-list")
             yield Static("", id="gw-foot")
 
     def on_mount(self) -> None:
@@ -187,12 +187,18 @@ class WatchesScreen(ModalScreen[None]):
         alerts = self.rf.alerts
         watches = list(alerts.gpu_watches)
         menu = self.query_one(OptionList)
-        keep = menu.highlighted
-        menu.clear_options()
-        menu.add_options([Option(watch_text(w, alerts.gpu_watch_status(w)), id=str(i))
-                          for i, w in enumerate(watches)])
-        if watches:
-            menu.highlighted = min(keep or 0, len(watches) - 1)
+        prompts = [watch_text(w, alerts.gpu_watch_status(w)) for w in watches]
+        if menu.option_count == len(prompts):
+            # A clock tick should not scroll the list back to the highlighted watch.
+            for i, prompt in enumerate(prompts):
+                menu.replace_option_prompt_at_index(i, prompt)
+            menu.refresh(layout=True)
+        else:
+            keep = menu.highlighted
+            menu.clear_options()
+            menu.add_options([Option(prompt, id=str(i)) for i, prompt in enumerate(prompts)])
+            if watches:
+                menu.highlighted = min(keep or 0, len(watches) - 1)
         self.query_one("#gw-box").border_title = f"GPU watches · {len(watches)} of {gpu_watch.MAX_WATCHES}"
         foot = ("no watches yet — n (or palette › Watch free GPUs…) adds one, e.g. 2 h200 k2" if not watches
                 else f"a watch notifies like a job alert: toast, terminal, [notify] command\n{RULE}")

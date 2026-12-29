@@ -32,7 +32,6 @@ from runfleet.ui.widgets.row_links import RowLinks
 from runfleet.util import humanize
 
 LABEL_W = 10
-MAX_GPU_LINES = 8
 
 
 def is_cluster(state: HostState) -> bool:
@@ -357,12 +356,10 @@ def old_reading(state: HostState, gpu: Any, now: datetime) -> bool:
 def _ws_lines(state: HostState, snap: HostSnapshot, now: datetime, width: int,
               util_t: tuple[float, float], mem_t: tuple[float, float]) -> list[Text]:
     gpus = sorted(snap.gpus, key=lambda g: g.index)
-    lines = [gpu_line(g, width, util_t, mem_t) for g in gpus[:MAX_GPU_LINES]]
+    lines = [gpu_line(g, width, util_t, mem_t) for g in gpus]
     for g, line in zip(gpus, lines, strict=False):
         if old_reading(state, g, now):
             line.stylize(theme.dim())
-    if len(gpus) > MAX_GPU_LINES:
-        lines.append(Text(f"+{len(gpus) - MAX_GPU_LINES} more GPUs · ↵ host detail", style=theme.dim()))
     if not gpus:
         lines.append(Text("no GPUs reported (nvidia-smi missing or not sampled yet)", style=theme.dim()))
     errors = _error_lines(state, now, width)
@@ -382,14 +379,12 @@ def _ws_roomy(state: HostState, snap: HostSnapshot, now: datetime, width: int, w
     gpus = sorted(snap.gpus, key=lambda g: g.index)
     ow = fleet_layout.OWNER_WIDE if wide else fleet_layout.OWNER_NARROW
     lines: list[Text] = []
-    for g in gpus[:MAX_GPU_LINES]:
+    for g in gpus:
         old = old_reading(state, g, now)
         line = gpu_line(g, width - ow - 1, util_t, mem_t) + Text(" ") + owner_text(snap, g, old=old, wide=wide)
         if old:
             line.stylize(theme.dim())
         lines.append(line)
-    if len(gpus) > MAX_GPU_LINES:
-        lines.append(Text(f"+{len(gpus) - MAX_GPU_LINES} more GPUs · ↵ host detail", style=theme.dim()))
     if not gpus:
         lines.append(Text("no GPUs reported (nvidia-smi missing or not sampled yet)", style=theme.dim()))
     lines += [Text("")] * max(0, fixed - len(lines))

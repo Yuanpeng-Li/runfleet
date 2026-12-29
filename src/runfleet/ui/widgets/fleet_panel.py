@@ -93,18 +93,24 @@ def panel_body(hosts: Mapping[str, HostState], now: datetime, *, rows: int, widt
                                     expires=lambda v: v[2])
     colors = {name: theme.host_color(state.config, i) for i, (name, state) in enumerate(hosts.items())}
     keys: list[JobKey | str | None] = list(free_keys)
-    n_act = rows - len(out)
-    if scroll:
-        n_act = min(max(n_act, 1 + len(acts)), 1 + SCROLL_CAP)
-    lines, act_keys = fleet_layout.activity_region(acts, counts, head, n_act, width, wide=wide,
-                                                   host_style=lambda h: colors.get(h, ""), now=now)
+    n_act = 1 + len(acts) if scroll else rows - len(out)
+
+    def draw_activity() -> tuple[list[Text], list[JobKey | None]]:
+        return fleet_layout.activity_region(acts, counts, head, n_act, width, wide=wide,
+                                            host_style=lambda h: colors.get(h, ""), now=now)
+
+    # Keep every row accessible without rebuilding the whole history each second.
+    # A time label changes when the event turns 20 hours or six days old.
+    def next_label_change(_value: object) -> datetime | None:
+        thresholds = (timedelta(seconds=fleet_layout.DAY_LABEL_S), timedelta(days=6))
+        return min((at for a in acts for age in thresholds if (at := a.at + age) > now), default=None)
+
+    lines, act_keys = memo.get("*", "activity-lines", (acts,), (counts, head, n_act, width, wide, colors),
+                               draw_activity, now=now, expires=next_label_change)
     out += lines
     keys += act_keys
     pad = max(0, rows - len(out))
     return out + [Text("")] * pad, keys + [None] * pad
-
-
-SCROLL_CAP = 200          # activity rows a scrolling panel holds (newest first; the Notifications list has them all)
 
 
 class FleetPanel(RowLinks, can_focus=False):

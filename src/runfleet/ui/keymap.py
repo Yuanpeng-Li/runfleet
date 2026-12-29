@@ -108,9 +108,18 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("s",), "app.shell_host", "shell on the host", "act", hint="shell"),
         Key(("t",), "app.toggle_host", "enable / disable polling", "act", hint="on/off"),
         Key(("e",), "app.host_error", "error details", "act", hint="info"),
+        Key(("home",), "card_edge(-1)", "first row of the card", "nav", "home/end",
+            summary="start / end of the card's list"),
+        Key(("end",), "card_edge(1)", "last row of the card", "nav", in_help=False),
         Key(("pagedown",), "scroll_card(1)", "scroll the selected card's job list down (the mouse wheel scrolls any "
             "card or the panel whose list does not fit)", "nav", "pgdn/pgup", summary="scroll the card's list"),
         Key(("pageup",), "scroll_card(-1)", "scroll the selected card's job list up", "nav", in_help=False),
+        Key(("shift+pagedown",), "scroll_activity(1)", "page down in fleet activity", "nav", "S-pgdn/pgup",
+            summary="scroll fleet activity"),
+        Key(("shift+pageup",), "scroll_activity(-1)", "page up in fleet activity", "nav", in_help=False),
+        Key(("shift+home",), "scroll_activity(-1, True)", "newest fleet activity", "nav", "S-home/end",
+            summary="newest / oldest fleet activity"),
+        Key(("shift+end",), "scroll_activity(1, True)", "oldest fleet activity", "nav", in_help=False),
         Key(("shift+left",), "reorder(-1)", "move the selected host one place earlier (or drag a block's title "
             "onto another block to swap them)", "view", display="S-←"),
         Key(("shift+right",), "reorder(1)", "move the selected host one place later", "view", display="S-→"),
@@ -120,6 +129,10 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
             "or right border to resize rows and columns) and leave Auto", "view"),
     ),
     "jobs": (
+        Key(("equals_sign",), "reset_layout", "reset preview size", "view"),
+        Key(("shift+pagedown",), "scroll_preview(1)", "page down in the preview", "nav", "S-pgdn/pgup",
+            summary="scroll the preview"),
+        Key(("shift+pageup",), "scroll_preview(-1)", "page up in the preview", "nav", in_help=False),
         Key(("j",), "cursor_down", "move down", "nav", "j/k ↑/↓", summary="move"),
         Key(("k",), "cursor_up", "move up", "nav", in_help=False),
         Key(("g", "home"), "first", "first row", "nav", "g/G", summary="top / bottom"),
@@ -150,6 +163,10 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("w",), "app.toggle_watch", "watch / unwatch (notify on start, end, GPU idle; marked rows too)", "act"),
     ),
     "gpus": (
+        Key(("equals_sign",), "reset_layout", "reset GPU notes size", "view"),
+        Key(("shift+pageup",), "scroll_note(-1)", "page up in the notes", "nav", "S-pgup/pgdn",
+            summary="scroll the notes"),
+        Key(("shift+pagedown",), "scroll_note(1)", "page down in the notes", "nav", in_help=False),
         Key(("j",), "cursor_down", "move down", "nav", "j/k ↑/↓", summary="move"),
         Key(("k",), "cursor_up", "move up", "nav", in_help=False),
         Key(("g", "home"), "first", "first row", "nav", "g/G", summary="top / bottom"),
@@ -164,6 +181,8 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("slash",), "app.filter", "filter jobs (Jobs view)", "view", "/", hint="filter"),
     ),
     "job_detail": (
+        Key(("equals_sign",), "reset_layout", "reset panel sizes (drag shared borders to resize)", "view"),
+        Key(("tab", "shift+tab"), "noop", "focus the next / previous pane to scroll", "nav", bind=False),
         Key(("left_square_bracket",), "prev_tab", "previous tab", "nav", "[ ]", hint="tab",
             summary="previous / next tab", hint_key="[/]"),
         Key(("right_square_bracket",), "next_tab", "next tab", "nav", in_help=False),
@@ -203,6 +222,9 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
             "act", bind=False),
     ),
     "host_detail": (
+        Key(("tab", "shift+tab"), "noop", "focus next / previous pane", "nav", "tab/S-tab", bind=False),
+        Key(("pageup", "pagedown", "home", "end"), "noop", "scroll the focused pane", "nav", "pgup/dn home/end", bind=False),
+        Key(("equals_sign",), "reset_layout", "reset panel heights (drag shared borders to resize)", "view"),
         Key(("ctrl+k",), "app.quick_kill", "terminate the selected task", "act", hint="terminate", mutating=True),
         Key(("x",), "app.action_menu", "actions", "act", hint="actions"),
         Key(("s",), "app.shell_job", "shell", "act", hint="shell"),
@@ -273,6 +295,8 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("f1",), "app.help", "help (this dialog)", "view", "F1"),
     ),
     "help": (
+        Key(("pageup",), "page(-1)", "previous page", "nav", "pgup/pgdn", summary="scroll help"),
+        Key(("pagedown",), "page(1)", "next page", "nav", in_help=False),
         Key(("escape",), "close", "close", "nav", "esc"),
         Key(("question_mark",), "noop", "close", "nav", "?", bind=False),
         Key(("f1",), "close", "close", "nav", "F1"),
@@ -366,6 +390,9 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
     ),
     # Account usage (§7.17): the boxes of the Slurm clusters in scope; `$` on this screen does nothing
     "account": (
+        Key(("equals_sign",), "reset_layout", "reset the account dividers", "view"),
+        Key(("pageup",), "page(-1)", "previous page", "nav", "pgup/pgdn", summary="page through usage"),
+        Key(("pagedown",), "page(1)", "next page", "nav", in_help=False),
         Key(("escape", "q"), "app.escape", "back", "nav", "esc/q", hint="back", bind=False),
         Key(("left_square_bracket",), "window(-1)", "previous window (7d · 30d · 90d · period; unavailable ones "
             "skipped; remembered)", "view", "[ ]", hint="window", summary="previous / next window", hint_key="[/]"),
@@ -391,6 +418,10 @@ KEYMAP: dict[str, tuple[Key, ...]] = {
         Key(("shift+tab",), "box(-1)", "previous cluster box", "nav", in_help=False),
     ),
     "settings": (
+        Key(("home",), "edge(-1)", "first row", "nav", "home/end", summary="first / last row"),
+        Key(("end",), "edge(1)", "last row", "nav", in_help=False),
+        Key(("pageup",), "page(-1)", "previous page", "nav", "pgup/pgdn", summary="previous / next page"),
+        Key(("pagedown",), "page(1)", "next page", "nav", in_help=False),
         Key(("tab", "right"), "section(1)", "next section (Hosts → General → About)", "nav", "tab/→",
             summary="next / previous section"),
         Key(("shift+tab", "left"), "section(-1)", "previous section", "nav", in_help=False),

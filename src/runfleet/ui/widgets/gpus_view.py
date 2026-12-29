@@ -13,13 +13,13 @@ from typing import Any
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.widget import Widget
 from textual.widgets import Static
 
 from runfleet.models import GPU, ConnState, Job, JobKey, JobKind, StateGroup
 from runfleet.ui import keymap, render, theme
 from runfleet.ui.widgets.job_table import ClickTable
+from runfleet.ui.widgets.panes import PaneScroll, Split
 from runfleet.util import humanize
 
 COLUMNS: tuple[tuple[str, str, int], ...] = (
@@ -107,16 +107,15 @@ def job_row(job: Job, stale: bool, age_s: float | None = None) -> GpuRow:
 class GpuTable(ClickTable):
     """GPU rows; activation opens the owning job / task (or the host)."""
 
-    # the focused table sees these before GPUsView: same moves as keymap "gpus" (g/home, G/end)
-    BINDINGS = [Binding("home", "first_row", show=False), Binding("end", "last_row", show=False)]
-
 
 class GPUsView(Widget):
 
     BINDINGS = keymap.bindings("gpus")
     DEFAULT_CSS = """
     GPUsView { height: 1fr; }
-    GPUsView > #gpus-note { height: 1; color: $rf-muted; padding: 0 1; }
+    #gpus-info { height: auto; max-height: 4; scrollbar-size-vertical: 1; border-top: solid $rf-rule; }
+    #gpus-body.-sized > #gpus-info { max-height: 100%; }
+    #gpus-note { color: $rf-muted; padding: 0 1; }
     """
 
     def __init__(self, *, id: str | None = None) -> None:
@@ -138,8 +137,17 @@ class GPUsView(Widget):
         return self.app
 
     def compose(self) -> ComposeResult:
-        yield GpuTable(id="gpus-table", cursor_type="row", show_row_labels=False, cell_padding=0)
-        yield Static(Text(NOTE), id="gpus-note")
+        with Split(id="gpus-body", minimum={"gpus-table": 4, "gpus-info": 2}):
+            yield GpuTable(id="gpus-table", cursor_type="row", show_row_labels=False, cell_padding=0)
+            with PaneScroll(id="gpus-info", can_focus=False):
+                yield Static(Text(NOTE), id="gpus-note")
+
+    def action_reset_layout(self) -> None:
+        self.query_one(Split).reset()
+
+    def action_scroll_note(self, step: int) -> None:
+        pane = self.query_one("#gpus-info")
+        pane.scroll_relative(y=step * max(1, pane.size.height - 1), animate=False)
 
     @property
     def table(self) -> GpuTable:
@@ -200,6 +208,7 @@ class GPUsView(Widget):
         width = self.size.width or self.app.size.width
         cols = tuple(k for k, _l, _w in COLUMNS if width >= 110 or k not in NARROW_DROP)
         table = self.table
+        position = table.capture_scroll()
         widths = {k: w for k, _l, w in COLUMNS}
         if width < 110:
             widths |= {"util": 15, "mem": 21, "name": 14}
@@ -234,6 +243,7 @@ class GPUsView(Widget):
                 table.add_row(*cells[k], key=k)
             if keep in keys:
                 table.move_cursor(row=keys.index(keep))
+                table.restore_scroll(position)
             self._restore = None
         self.rows = rows
         self._cells = cells

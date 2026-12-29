@@ -25,7 +25,7 @@ from textual.widgets.option_list import Option
 from runfleet.models import JobKey
 from runfleet.ui import keymap, render, theme
 from runfleet.ui.fleet_layout import Attention, array_suffix, attention_why
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import DialogList, dialog_list_room
 from runfleet.util import humanize
 
 BOX_W = 112                      # = #attention-box width
@@ -102,7 +102,7 @@ class AttentionScreen(ModalScreen[JobKey | None]):
             if self.entries:
                 width = self.text_width()
                 host_w, id_w = column_widths(self.entries)
-                yield OptionList(*[Option(entry_text(e, self.now, width, host_w=host_w, id_w=id_w,
+                yield DialogList(*[Option(entry_text(e, self.now, width, host_w=host_w, id_w=id_w,
                                                      host_style=self.host_colors.get(e.host, ""), util_t=self.util_t),
                                           id=str(i))
                                    for i, e in enumerate(self.entries)], id="attention-list")

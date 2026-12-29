@@ -26,7 +26,7 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
@@ -36,7 +36,7 @@ from runfleet.core.logs import (FIND_MAX_FILES, FIND_UNREADABLE, FoundLog, LogFi
 from runfleet.core.logs import find_window as logs_find_window
 from runfleet.models import Job, JobState, LogRef
 from runfleet.ui import keymap, theme
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import DialogList, dialog_list_room
 from runfleet.util import humanize
 
 BOX_W = 104                      # = #fl-box width (runfleet.tcss)
@@ -195,7 +195,7 @@ class FoundLogsScreen(ModalScreen[FoundLog | None]):
     # the box's width is in runfleet.tcss (#fl-box): a DEFAULT_CSS width loses to the app's `.dialog { width: 80 }`.
     # A stable 1-cell scrollbar gutter: the rows' width does not depend on how many there are.
     DEFAULT_CSS = f"""
-    #fl-summary {{ height: auto; margin: 0 0 1 0; }}
+    #fl-info {{ height: auto; margin-bottom: 1; }}
     #fl-list, #fl-list:focus {{
         border: none; background: transparent; padding: 0; height: auto; max-height: {LIST_ROWS};
         scrollbar-gutter: stable; scrollbar-size-vertical: 1;
@@ -230,8 +230,9 @@ class FoundLogsScreen(ModalScreen[FoundLog | None]):
                                 f"{humanize.truncate(self.job.name, 40)}")
         box.border_subtitle = "↵ follow · r look again · esc close"
         with box:
-            yield Static("", id="fl-summary")
-            yield OptionList(id="fl-list")
+            with VerticalScroll(id="fl-info"):
+                yield Static("", id="fl-summary")
+            yield DialogList(id="fl-list")
 
     def on_mount(self) -> None:
         self._fit_list()
@@ -261,8 +262,10 @@ class FoundLogsScreen(ModalScreen[FoundLog | None]):
         self._fill()
 
     def _fit_list(self) -> None:
-        self.query_one(OptionList).styles.max_height = dialog_list_room(self.app.size.height, LIST_ROWS,
-                                                                        self.summary_rows)
+        room = dialog_list_room(self.app.size.height, 10, reserved=5)
+        self.query_one("#fl-info").styles.max_height = room
+        self.query_one(OptionList).styles.max_height = dialog_list_room(
+            self.app.size.height, LIST_ROWS, min(room + 1, self.summary_rows))
 
     def forget_rendered(self) -> None:
         """Live theme switch: the summary and the rows carry theme colours."""

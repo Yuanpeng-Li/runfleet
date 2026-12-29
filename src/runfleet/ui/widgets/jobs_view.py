@@ -2,7 +2,8 @@
 
 Owns the Jobs-view state (filter text, state preset, sort, grouping, marks, other users) and turns the store into
 table rows on every change: scope -> users -> preset -> filter -> sort -> grouping (§7.5, §7.6). The preview pane
-sits below the table (right of it at >= 150 columns), collapses to one line below 30 rows and hides below 20.
+sits below the table (right of it at >= 150 columns), defaults to a title and one scrolling line on short screens
+and hides below 20 rows.
 A saved view (palette › View: <name>, ``ui/saved_views.py``) sets filter, preset, sort and grouping at once; the status
 line names it until any of them changes.
 """
@@ -15,7 +16,6 @@ from typing import Any, cast
 from rich.text import Text
 from textual import events, work
 from textual.app import ComposeResult
-from textual.containers import Container
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import DataTable
@@ -29,6 +29,7 @@ from runfleet.ui.widgets.filter_bar import FilterBar
 from runfleet.ui.widgets.job_preview import JobPreview
 from runfleet.ui.widgets.header import FleetHeader
 from runfleet.ui.widgets.job_table import COLUMNS, ID_CAP, GroupRow, JobTable, Row, RowContext, layout
+from runfleet.ui.widgets.panes import Split
 from runfleet.util import cost as costs
 from runfleet.util import humanize
 
@@ -67,6 +68,7 @@ class JobsView(Widget):
         self._dwell_key: str | None = None
         self.ended_since: datetime | None = None    # digest `f`: own jobs that ended after this, preset aside (esc)
         self.active_view: str | None = None         # saved view in effect; cleared once any part of it changes
+        self._preview_key: str | None = None
         self._view_basis: SavedView | None = None
 
     @property
@@ -75,9 +77,9 @@ class JobsView(Widget):
 
     def compose(self) -> ComposeResult:
         yield FilterBar(id="filter")
-        with Container(id="jobs-body"):
+        with Split(id="jobs-body", minimum={}):
             yield JobTable(id="jobs-table")
-            yield JobPreview(id="preview")
+            yield JobPreview()
 
     def on_mount(self) -> None:
         state = self.rf.ui_state
@@ -117,24 +119,44 @@ class JobsView(Widget):
 
     def _apply_size(self) -> None:
         width, height = self.app.size
-        side = width >= SIDE_PREVIEW_WIDTH
+        visible = height >= PREVIEW_MIN_HEIGHT
+        side = visible and width >= SIDE_PREVIEW_WIDTH
         self.set_class(side, "-side")
+        self.set_class(height < PREVIEW_FULL_HEIGHT and not side, "-short")
+        self.preview.display = visible
+        split = self.query_one(Split)
+        split.horizontal = side
+        split.minimum = {"jobs-table": 60, "preview": 32} if side else {"jobs-table": 4, "preview": 2}
+        split.configure()
+        self.preview.side = side
+        self._fit_preview()
+
+    def _fit_preview(self) -> None:
         preview = self.preview
-        preview.side = side
-        if height < PREVIEW_MIN_HEIGHT:
-            preview.mode = "hidden"
-        elif height < PREVIEW_FULL_HEIGHT and not side:
-            preview.mode = "line"
-        else:
-            preview.mode = "full"
-        preview.display = preview.mode != "hidden"
-        preview.lines_budget = max(4, height - 6) if side else (2 if preview.mode == "line" else 8)
-        preview.styles.height = None if side else preview.lines_budget
+        preview.lines_budget = preview.size.height or (2 if self.has_class("-short") else 8)
+        preview.mode = ("hidden" if not preview.display else "line"
+                        if preview.lines_budget <= 2 and not preview.side else "full")
+
+    def on_split_changed(self) -> None:
+        self.call_after_refresh(self._redraw_split)
+
+    def _redraw_split(self) -> None:
+        if self.is_mounted:
+            self._fit_preview()
+            self.refresh_data()
+
+    def action_reset_layout(self) -> None:
+        self.query_one(Split).reset()
+
+    def action_scroll_preview(self, step: int) -> None:
+        pane = self.preview
+        if pane.display:
+            pane.scroll_relative(y=step * pane.page_rows, animate=False)
 
     def _table_width(self) -> int:
         width = self.size.width or self.app.size.width
         if self.has_class("-side"):
-            width = int(width * 0.62)
+            width = self.table.size.width or int(width * 0.62)
         return max(40, width - 2)       # vertical scrollbar + 1 cell of air
 
     # ------------------------------------------------------------------ rows
@@ -436,6 +458,9 @@ class JobsView(Widget):
         if preview.mode == "hidden":
             return
         row = self.table.current_row()
+        if self.table.cursor_key != self._preview_key:
+            self._preview_key = self.table.cursor_key
+            self.preview.scroll_home(animate=False, immediate=True)
         if row is None:
             text = "no jobs match" if self.total else "no jobs in scope"
             if self.total and self.query_text:          # the filter is the cause (and `f` would type into it)

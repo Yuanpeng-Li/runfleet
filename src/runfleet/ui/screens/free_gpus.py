@@ -16,14 +16,14 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
-from runfleet.ui import keymap, render, theme
+from runfleet.ui import keymap, theme
 from runfleet.ui.fleet_layout import FreeSpot
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import DialogList, dialog_list_room
 from runfleet.util import humanize
 
 BOX_W = 100                      # = #free-box width
@@ -40,9 +40,8 @@ class FreeTarget:
     gpu: int | None = None
 
 
-def spot_text(spot: FreeSpot, width: int, *, host_w: int, part_w: int, host_style: str = "") -> Text:
-    """``k2          gpu-pooling      37 free / 76  (2 planned)`` and, under it, the nodes with a free GPU
-    (``gpu-a01 4/8 · gpu-b02 2/4 · +3 more``) or the workstation's free GPUs (``GPU 0, 2``)."""
+def spot_text(spot: FreeSpot, *, host_w: int, part_w: int, host_style: str = "") -> Text:
+    """One target per partition or workstation. The list wraps all its nodes or GPU indices on resize."""
     head = Text()
     head.append(humanize.truncate(spot.host, host_w).ljust(host_w), style=f"bold {host_style}".strip())
     head.append("  ")
@@ -53,29 +52,26 @@ def spot_text(spot: FreeSpot, width: int, *, host_w: int, part_w: int, host_styl
     if spot.planned:
         head.append(f"  ({spot.planned} planned for pending jobs)", style=theme.dim())
     if not spot.free:
-        return render.fit(head, width)
-    indent = " " * (host_w + 2)
-    second = Text(indent)
+        return head
+    head.append("\n" + " " * (host_w + 2))
     if spot.partition is None:
-        second.append("GPU " + ", ".join(map(str, spot.gpus)), style=theme.muted())
-        return Text("\n").join([render.fit(head, width), render.fit(second, width)])
-    second.append("nodes ", style=theme.dim())
-    sep = Text(" · ", style=theme.dim())
-    room = width - second.cell_len
-    for i, (node, free, total) in enumerate(spot.nodes):
-        item = Text(f"{node} {free}/{total}", style=theme.muted())
-        rest = len(spot.nodes) - i - 1
-        more = Text(f"+{rest} more", style=theme.dim()) if rest else Text("")
-        need = (sep.cell_len if i else 0) + item.cell_len + (sep.cell_len + more.cell_len if rest else 0)
-        if need > room and i:
-            second.append_text(sep)
-            second.append(f"+{rest + 1} more", style=theme.dim())
-            break
-        if i:
-            second.append_text(sep)
-        second.append_text(item)
-        room -= (sep.cell_len if i else 0) + item.cell_len
-    return Text("\n").join([render.fit(head, width), render.fit(second, width)])
+        head.append("GPU " + ", ".join(map(str, spot.gpus)), style=theme.muted())
+    else:
+        head.append("nodes ", style=theme.dim())
+        head.append(" · ".join(f"{node} {free}/{total}" for node, free, total in spot.nodes), style=theme.muted())
+    return head
+
+
+class _SpotList(DialogList):
+    """A wheel scroll past a long partition should keep Enter on a visible host."""
+
+    def action_first(self) -> None:
+        super().action_first()
+        self.scroll_home(animate=False)
+
+    def action_last(self) -> None:
+        super().action_last()
+        self.scroll_end(animate=False)
 
 
 def type_header(label: str, spots: Sequence[FreeSpot], *, mine: bool) -> Text:
@@ -101,7 +97,7 @@ class FreeGpusScreen(ModalScreen[FreeTarget | None]):
     #free-list, #free-list:focus {{
         border: none; background: transparent; padding: 0; height: auto; max-height: {LIST_ROWS};
     }}
-    #free-note {{ height: auto; padding-top: 1; }}
+    #free-info {{ height: auto; max-height: 4; padding-top: 1; }}
     """
 
     def __init__(self, spots: Sequence[FreeSpot], order: Sequence[str], *, only: str | None = None,
@@ -124,11 +120,6 @@ class FreeGpusScreen(ModalScreen[FreeTarget | None]):
             for k in keys if k in by_key]
         self.targets: list[FreeTarget] = []
 
-    def text_width(self) -> int:
-        """Cells for one row: the box (at most 96 % of the terminal) less border, padding and the scrollbar."""
-        term = self.app.size.width or 120
-        return max(40, min(BOX_W, term * 96 // 100) - 4 - 2)
-
     def compose(self) -> ComposeResult:
         box = Vertical(id="free-box", classes="dialog")
         free = sum(s.free for _k, spots in self.groups for s in spots)
@@ -140,7 +131,6 @@ class FreeGpusScreen(ModalScreen[FreeTarget | None]):
         box.border_subtitle = "↵ open host · esc close"
         with box:
             if self.groups:
-                width = self.text_width()
                 all_spots = [s for _k, spots in self.groups for s in spots]
                 host_w = min(HOST_W, max((cell_len(s.host) for s in all_spots), default=4))
                 part_w = min(PART_W, max((cell_len(s.partition or "workstation") for s in all_spots), default=4))
@@ -151,15 +141,16 @@ class FreeGpusScreen(ModalScreen[FreeTarget | None]):
                                                           and not key.startswith("MIG")),
                                               id=f"h{len(options)}", disabled=True))
                     for s in spots:
-                        options.append(Option(spot_text(s, width, host_w=host_w, part_w=part_w,
+                        options.append(Option(spot_text(s, host_w=host_w, part_w=part_w,
                                                          host_style=self.host_colors.get(s.host, "")),
                                               id=str(len(self.targets))))
                         self.targets.append(FreeTarget(s.host, s.partition, s.gpus[0] if s.gpus else None))
-                yield OptionList(*options, id="free-list")
+                yield _SpotList(*options, id="free-list")
             else:
                 yield Static(Text("no free GPU anywhere in the fleet right now" if self.only is None
                                   else "no GPU of this type is counted right now", style=theme.dim()))
-            yield Static(self._note(), id="free-note")
+            with VerticalScroll(id="free-info"):
+                yield Static(self._note(), id="free-note")
 
     def _note(self) -> Text:
         out = Text("free = idle per sinfo / nvidia-smi, not what your QOS or association lets you start",
@@ -187,7 +178,7 @@ class FreeGpusScreen(ModalScreen[FreeTarget | None]):
 
     def _fit_list(self) -> None:
         for menu in self.query(OptionList):
-            menu.styles.max_height = dialog_list_room(self.app.size.height, LIST_ROWS, 3 if self.unknown else 2)
+            menu.styles.max_height = dialog_list_room(self.app.size.height, LIST_ROWS, 4 if self.unknown else 3)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option.id is not None and event.option.id.isdigit():

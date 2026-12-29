@@ -101,6 +101,10 @@ def row_id(key: RowKey) -> str:
 
 
 class ProcTable(ClickTable):
+    def focus_on_click(self) -> bool:
+        # In job details the top border is the divider below the process notes.
+        return self.content_region.contains(*self.app.mouse_position)
+
     def __init__(self, *, id: str | None = None) -> None:
         super().__init__(id=id, cell_padding=0)
         self.cols: list[tuple[str, str, int]] = []
@@ -165,6 +169,7 @@ class ProcTable(ClickTable):
               step_of: Mapping[RowKey, str], node_of: Mapping[RowKey, str], *, me: str | None, slurm: bool,
               sort: str, reverse: bool, task_labels: Mapping[Any, str]) -> None:
         keep = self.cursor_key                   # before _setup: a width change clears the columns and the cursor
+        position = self.capture_scroll()
         node_w = min(NODE_COL_MAX, max((len(n) for n in node_of.values()), default=0) + 1) if node_of else 0
         self._setup(self.size.width or self.app.size.width - 4, slurm, node_w)
         rows = sort_procs(rows, gm, sort, reverse)
@@ -209,6 +214,7 @@ class ProcTable(ClickTable):
             ids = [row_id(key) for key in order]
             if keep is not None and keep in ids:
                 self.move_cursor(row=ids.index(keep))
+                self.restore_scroll(position)
         self.order = order
         self._cells = cells
         self.procs = dict(rows)

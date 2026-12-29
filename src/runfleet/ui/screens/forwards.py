@@ -21,6 +21,7 @@ from textual.widgets.option_list import Option
 from runfleet.core.forwards import PortForward
 from runfleet.errors import RunFleetError
 from runfleet.ui import keymap, theme
+from runfleet.ui.screens import ActionList, dialog_list_room
 from runfleet.util import humanize
 
 
@@ -54,13 +55,21 @@ class ForwardsScreen(ModalScreen[None]):
         box.border_title = "Port forwards"
         box.border_subtitle = "↵ copy URL · ^k cancel · esc close"
         with box:
-            yield OptionList(id="fwd-list")
+            yield ActionList(id="fwd-list")
             yield Static("", id="fwd-note")
 
     def on_mount(self) -> None:
         if self.query("#fwd-list"):
             self.refill()
+            self._fit_list()
             self.query_one(OptionList).focus()
+
+    def on_resize(self) -> None:
+        self._fit_list()
+
+    def _fit_list(self) -> None:
+        for menu in self.query(OptionList):
+            menu.styles.max_height = dialog_list_room(self.app.size.height, 16, reserved=2)
 
     def refill(self) -> None:
         forwards = sorted(self.rf.service.forwards(), key=lambda f: f.local_port)

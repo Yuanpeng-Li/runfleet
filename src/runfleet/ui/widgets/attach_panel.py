@@ -19,11 +19,11 @@ import re
 from datetime import datetime
 
 from rich.text import Text
-from textual.widgets import Static
 
 from runfleet.models import (GPU, AttachState, AttachStatus, CgroupStats, GPUProcess, Job, JobGpuUsage, JobLive,
                              NodeInspect, Proc)
 from runfleet.ui import render, theme
+from runfleet.ui.widgets.panes import TextPane
 from runfleet.ui.widgets.proc_table import NodeRows
 from runfleet.util import humanize
 
@@ -385,8 +385,8 @@ def procs_note(state: AttachState | None, job: Job, now: datetime, width: int) -
     return lines
 
 
-class AttachPanel(Static):
-    """The Live box of JobDetail's GPU tab (a Static: lines are pre-fitted to the box width)."""
+class AttachPanel(TextPane):
+    """The Live box of JobDetail's GPU tab (lines are pre-fitted to the box width)."""
 
     DEFAULT_CSS = """
     AttachPanel { height: auto; }

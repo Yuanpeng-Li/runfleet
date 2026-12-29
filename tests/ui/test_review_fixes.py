@@ -185,7 +185,7 @@ async def test_host_detail_moves_focus_when_the_host_type_is_detected(make_app: 
         await pilot.pause()
         app.action_open_host("k2")
         await pilot.pause()
-        assert isinstance(app.focused, ProcTable)
+        assert app.focused is app.screen.query_one("#ws-conn")  # the only visible pane before the first probe
         svc.store.hosts["k2"].snapshot = snap
         svc.tick()
         await pilot.pause(FLUSH)

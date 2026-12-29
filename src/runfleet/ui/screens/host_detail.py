@@ -11,7 +11,7 @@ from datetime import datetime
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Vertical
 from textual.widgets import DataTable, Static
 
 from runfleet.core.store import HostState
@@ -27,7 +27,8 @@ from runfleet.ui.widgets.header import FleetHeader
 from runfleet.ui.widgets.hintbar import HintBar
 from runfleet.ui.widgets.host_card import busy_note, is_cluster
 from runfleet.ui.widgets.job_table import ClickTable
-from runfleet.ui.widgets.node_table import NodeTable, PartitionTable, occupant_lines
+from runfleet.ui.widgets.node_table import NodeJobs, NodeTable, PartitionTable
+from runfleet.ui.widgets.panes import Split, TextPane
 from runfleet.ui.widgets.proc_table import SORT_LABELS, SORTS, ProcTable
 from runfleet.util import humanize, platform
 
@@ -38,7 +39,7 @@ def host_metrics_line(state: HostState, width: int, mem_t: tuple[float, float]) 
     m = snap.metrics if snap is not None else None
     if m is None:
         return Text("cpu / memory: not sampled yet", style=theme.dim())
-    bar = max(6, min(20, (width - 84) // 2))
+    bar = max(6, min(20, (width - (100 if m.swap_total else 84)) // 2))
     mem_pct = (m.mem_total - m.mem_available) / m.mem_total * 100 if m.mem_total and m.mem_available is not None \
         else None
     out = Text("CPU ", style="bold")
@@ -59,7 +60,7 @@ def host_metrics_line(state: HostState, width: int, mem_t: tuple[float, float]) 
     if m.swap_total:
         used = m.swap_total - (m.swap_free or 0)
         out.append(f"   swap {humanize.size(used)}/{humanize.size(m.swap_total)}", style=theme.muted())
-    return render.fit(out, width)
+    return out
 
 
 def connection_lines(state: HostState, now: datetime, width: int) -> list[Text]:
@@ -85,16 +86,17 @@ def connection_lines(state: HostState, now: datetime, width: int) -> list[Text]:
     busy = busy_note(st)
     if busy:
         first.append(f" · {busy}", style=theme.warn())
-    lines = [render.fit(first, width)]
+    # The connection pane wraps to its actual viewport, including when a scrollbar appears.
+    lines = [first]
     if windows_off:
-        lines.append(render.fit(Text(WINDOWS_NO_MUX, style=theme.dim()), width))
+        lines.append(Text(WINDOWS_NO_MUX, style=theme.dim()))
     elif st.mux == "session":
-        lines.append(render.fit(Text(SESSION_NOTE, style=theme.dim()), width))
+        lines.append(Text(SESSION_NOTE, style=theme.dim()))
     if st.error is not None:
         err = Text(f"✖ {st.error.kind.value}: {st.error.summary}", style=theme.conn_style(st.state))
-        lines.append(render.fit(err, width))
+        lines.append(err)
         if st.error.detail:
-            lines.append(render.fit(Text("  " + st.error.detail.splitlines()[0], style=theme.muted()), width))
+            lines.append(Text("  " + st.error.detail.splitlines()[0], style=theme.muted()))
         lines.append(Text("  e: details · c: connect · r: retry now · t: disable", style=theme.dim()))
     for sec in st.sections.values():
         if not sec.ok:
@@ -102,7 +104,7 @@ def connection_lines(state: HostState, now: datetime, width: int) -> list[Text]:
             line = Text(f"! {sec.name}: {msg}", style=theme.warn())
             if sec.last_ok is not None:
                 line.append(f" (last ok {humanize.ago(sec.last_ok, now)})", style=theme.muted())
-            lines.append(render.fit(line, width))
+            lines.append(line)
     if caps is not None and abs(caps.clock_skew.total_seconds()) > 60:
         lines.append(Text(f"clock skew {caps.clock_skew.total_seconds():+.0f}s", style=theme.warn()))
     if caps is not None and caps.tools and "timeout" not in caps.tools and not is_cluster(state):
@@ -124,7 +126,7 @@ def capability_lines(state: HostState, width: int) -> list[Text]:
         tools.append(" · GPU accounting ✗ (job GPU util unavailable)", style=theme.warn())
     tools.append(" · nvidia-smi " + ("✓" if "nvidia-smi" in caps.tools else "✗ (login node)"),
                  style=theme.muted())
-    lines = [render.fit(tools, width)]
+    lines = [tools]
     cfg = caps.slurm_config
     second = Text()
     if cfg.get("AccountingStorageType"):
@@ -140,7 +142,7 @@ def capability_lines(state: HostState, width: int) -> list[Text]:
         if any(q.endswith("*") for q in qos):
             second.append(" *protected", style=theme.warn())
     if second:
-        lines.append(render.fit(second, width))
+        lines.append(second)
     account = host_account_line(state, width)
     if account is not None:
         lines.append(account)                    # not cropped: the box wraps it (§7.17)
@@ -231,20 +233,21 @@ class HostDetailScreen(FleetScreen):
                           id="header")
         yield Static("", id="banner", classes="title-line")
         # scrolling layouts: near the minimum terminal size the panels below the tables stay reachable
-        with VerticalScroll(id="ws-layout"):
-            yield GPUPanel("", id="gpu-panel", classes="box")
-            yield Static("", id="host-box", classes="box")
+        with Split(id="ws-layout", minimum={"gpu-panel": 4, "host-box": 3, "procs-box": 5, "ws-conn": 3}):
+            yield GPUPanel(id="gpu-panel")
+            yield TextPane(id="host-box")
             with Vertical(id="procs-box", classes="box"):
                 yield ProcTable(id="procs")
-            yield Static("", id="ws-conn", classes="box")
-        with VerticalScroll(id="cluster-layout"):
+            yield TextPane(id="ws-conn")
+        with Split(id="cluster-layout", minimum={"parts-box": 5, "nodes-box": 5, "onnode-box": 4,
+                                                 "myjobs-box": 3, "caps-box": 3}):
             with Vertical(id="parts-box", classes="box"):
                 yield PartitionTable(id="parts")
             with Vertical(id="nodes-box", classes="box"):
                 yield NodeTable(id="nodes")
-            yield Static("", id="onnode-box", classes="box")
-            yield Static("", id="myjobs-box", classes="box")
-            yield Static("", id="caps-box", classes="box")
+            yield NodeJobs(id="onnode-box")
+            yield TextPane(id="myjobs-box")
+            yield TextPane(id="caps-box")
         yield HintBar(self.help_contexts(), id="hints")
 
     def on_mount(self) -> None:
@@ -254,10 +257,12 @@ class HostDetailScreen(FleetScreen):
                               ("#caps-box", "Capabilities / connection"), ("#myjobs-box", f"My jobs on {self.host}")):
             self.query_one(box_id).border_title = title
         self.refresh_data(None)
-        self._focus_table()
+        self.call_after_refresh(self._focus_table)
 
     def _focus_table(self) -> None:
-        if self.cluster:
+        if self.unknown:
+            self.query_one("#ws-conn").focus()
+        elif self.cluster:
             self.query_one(NodeTable).focus()
         else:
             self.query_one(ProcTable).focus()
@@ -271,7 +276,8 @@ class HostDetailScreen(FleetScreen):
         state = self.state
         cluster = is_cluster(state)
         unknown = is_unknown(state)
-        if cluster != self.cluster or changes is None or unknown != self.unknown:
+        profile_changed = (cluster, unknown) != (self.cluster, self.unknown)
+        if profile_changed or changes is None:
             self.cluster, self.unknown = cluster, unknown
             self.query_one("#ws-layout").display = not cluster
             self.query_one("#cluster-layout").display = cluster
@@ -279,8 +285,10 @@ class HostDetailScreen(FleetScreen):
                 self.query_one(box).display = not unknown
             hints = self.query_one(HintBar)
             hints.set_contexts(self.help_contexts())
-            if changes is not None and (self.focused is None or isinstance(self.focused, DataTable)):
-                self.call_after_refresh(self._focus_table)     # the focused table may sit in the layout just hidden
+            if profile_changed:
+                self.call_after_refresh(self._focus_table)     # the focused pane may be hidden now
+        layout = self.query_one("#cluster-layout" if cluster else "#ws-layout", Split)
+        layout.configure()
         self.query_one(FleetHeader).refresh_content()
         now = self.rf.now()
         banner = stale_banner(state, now)
@@ -291,6 +299,14 @@ class HostDetailScreen(FleetScreen):
             self._render_cluster(state, now)
         else:
             self._render_ws(state, now)
+
+    def on_resize(self) -> None:
+        super().on_resize()
+        self.call_after_refresh(self.refresh_data, None)
+
+    def action_reset_layout(self) -> None:
+        self.query_one("#cluster-layout" if self.cluster else "#ws-layout", Split).reset()
+        self.refresh_data(None)
 
     def refresh_time(self) -> None:
         self.query_one(FleetHeader).refresh_content()
@@ -310,7 +326,7 @@ class HostDetailScreen(FleetScreen):
         panel.show(gpus, ui.gpu_util_thresholds, ui.gpu_mem_thresholds, show_others=True, me=me, selected=self.gpu)
         panel.border_subtitle = ("click it again or [ ] for all processes" if self.gpu is not None
                                  else "click a GPU or [ ]: its processes" if gpus else "")
-        self.query_one("#host-box", Static).update(host_metrics_line(state, width, ui.gpu_mem_thresholds))
+        self.query_one("#host-box", TextPane).update(host_metrics_line(state, width, ui.gpu_mem_thresholds))
         box = self.query_one("#procs-box")
         sort = f"sort: {SORT_LABELS[self.sort]} {'▲' if self.reverse else '▼'}"
         if self.gpu is not None:
@@ -322,7 +338,7 @@ class HostDetailScreen(FleetScreen):
         labels = {j.key: j.key.label for j in snap.jobs.values()} if snap else {}
         self.query_one(ProcTable).show(snap.procs if snap else (), gpus, me=me, show_others=self.show_others,
                                        sort=self.sort, reverse=self.reverse, task_labels=labels, gpu=self.gpu)
-        self.query_one("#ws-conn", Static).update(Text("\n").join(connection_lines(state, now, width)))
+        self.query_one("#ws-conn", TextPane).update(Text("\n").join(connection_lines(state, now, width)))
 
     def _render_cluster(self, state: HostState, now: datetime) -> None:
         snap = state.snapshot
@@ -333,7 +349,8 @@ class HostDetailScreen(FleetScreen):
             self.partition = names[0] if names else None
         ptable = self.query_one(PartitionTable)
         ptable.show(parts, selected=self.partition)
-        ptable.styles.height = max(2, len(parts) + 1)
+        group = self.query_one("#cluster-layout", Split)
+        group.set_auto_height(self.query_one("#parts-box"), max(5, min(10, len(parts) + 3)))
         nodes = [n for n in (snap.nodes if snap else ()) if self.partition is None or self.partition in n.partitions]
         jobs = list(snap.jobs.values()) if snap else []
         shown = self.query_one(NodeTable).show(nodes, jobs, free_only=self.free_only, now=now)
@@ -345,9 +362,9 @@ class HostDetailScreen(FleetScreen):
         elif not shown and self.free_only:
             box.border_title += f" — no node with free GPUs in {self.partition or 'scope'} (f shows all)"
         self._render_onnode()
-        self.query_one("#myjobs-box", Static).update(my_jobs_line(jobs, width))
+        self.query_one("#myjobs-box", TextPane).update(my_jobs_line(jobs, width))
         lines = capability_lines(state, width) + connection_lines(state, now, width)
-        self.query_one("#caps-box", Static).update(Text("\n").join(lines))
+        self.query_one("#caps-box", TextPane).update(Text("\n").join(lines))
 
     def _render_onnode(self) -> None:
         """The jobs on the node under the cursor, every user's (§5.2.9)."""
@@ -356,11 +373,7 @@ class HostDetailScreen(FleetScreen):
         node = next((n for n in (snap.nodes if snap else ()) if n.name == name), None)
         caps = snap.caps if snap is not None else None
         hidden = caps is not None and "jobs" in caps.slurm_config.get("PrivateData", "").lower()
-        lines, sub = occupant_lines(node, self._width(), self.rf.now(), hidden=hidden)
-        box = self.query_one("#onnode-box", Static)
-        box.border_title = f"Jobs on {node.name}" if node is not None else "Jobs on the node"
-        box.border_subtitle = sub
-        box.update(Text("\n").join(lines))
+        self.query_one(NodeJobs).show(node, self.rf.now(), hidden=hidden)
 
     # ------------------------------------------------------------------ FleetScreen
     def help_contexts(self) -> list[str]:
@@ -373,7 +386,7 @@ class HostDetailScreen(FleetScreen):
 
     def current_job(self) -> Job | None:
         if self.cluster:
-            if isinstance(self.focused, PartitionTable):   # a partition is no job target: not the node cursor's job
+            if not isinstance(self.focused, NodeTable):  # information panes are never job targets
                 return None
             key = self.query_one(NodeTable).cursor_key
             snap = self.state.snapshot
@@ -382,6 +395,8 @@ class HostDetailScreen(FleetScreen):
             for j in snap.jobs.values():
                 if key in j.nodes and j.state.group is StateGroup.ACTIVE and j.is_mine:
                     return j
+            return None
+        if not isinstance(self.focused, ProcTable):
             return None
         proc = self.query_one(ProcTable).current_proc()
         if proc is None or proc.task is None:
@@ -416,6 +431,9 @@ class HostDetailScreen(FleetScreen):
     def action_open(self) -> None:
         if self.cluster and isinstance(self.focused, PartitionTable):   # ↵ on a partition: on to its nodes
             self.query_one(NodeTable).focus()
+            return
+        if isinstance(self.focused, TextPane):
+            self._focus_table()
             return
         job = self.current_job()
         if job is not None:

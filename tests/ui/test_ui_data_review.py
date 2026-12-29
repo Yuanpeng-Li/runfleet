@@ -142,12 +142,12 @@ async def test_detail_gpu_box_follows_newer_polled_samples(make_app: MakeApp) ->
     async with app.run_test(size=BIG) as pilot:
         key = JobKey("k2", "2332861")
         await open_detail(pilot, app, key)
-        assert "98%" in text_of(app, "#gpu-box")
+        assert "98%" in text_of(app, "#gpu-box .pane-text")
         job = svc.store.job(key)
         assert job is not None and job.gpu is not None
         svc.put_job(dataclasses.replace(job, gpu=dataclasses.replace(job.gpu, util_mean_pct=1.0, sampled_at=T0)))
         await pilot.pause(FLUSH)
-        box = text_of(app, "#gpu-box")
+        box = text_of(app, "#gpu-box .pane-text")
         assert "98%" not in box and " 1%" in box
 
 
@@ -165,7 +165,7 @@ async def test_detail_probe_errors_reach_the_banner(make_app: MakeApp, monkeypat
     async with app.run_test(size=BIG) as pilot:
         await open_detail(pilot, app, JobKey("k2", "2330539"))
         assert "timed out" in text_of(app, "#banner")
-        assert "steps unavailable: sacct steps timed out" in text_of(app, "#why")
+        assert "steps unavailable: sacct steps timed out" in text_of(app, "#why .pane-text")
 
 
 # ---------------------------------------------------------------- UI-08 / UI-09 / UI-10 / UI-07 log following

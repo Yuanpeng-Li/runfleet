@@ -253,7 +253,7 @@ async def test_failed_job_steps_and_explanation(make_app: MakeApp) -> None:
         await pilot.pause(0.2)
         steps = app.screen.query_one("#steps-table", DataTable)
         assert steps.row_count == 3
-        why = str(app.screen.query_one("#why").render())
+        why = str(app.screen.query_one("#why .pane-text").render())
         assert "exited with code 1" in why
         assert "FAILED" in app.screen.query_one("#title").render().plain   # type: ignore[union-attr]
 
@@ -665,7 +665,7 @@ async def test_host_detail_gpu_click_shows_its_processes(make_app: MakeApp) -> N
         await pilot.pause()
         assert screen.gpu == 1 and procs.order == [771002]      # alice's eval.py on GPU 1, shown without `u`
         assert screen.query_one("#procs-box").border_title == "Processes on GPU 1 (all users)"
-        assert "▸ 1" in str(screen.query_one("#gpu-panel").render())
+        assert "▸ 1" in str(screen.query_one("#gpu-panel .pane-text").render())
         assert app.focused is procs
         await pilot.click("#gpu-panel", offset=(10, 3))         # the same GPU again: all processes
         await pilot.pause()
@@ -887,7 +887,7 @@ async def test_no_hosts_shows_guidance(clock: Any) -> None:
         assert "(Settings)" in str(app.screen.query_one("#fleet-empty").render())
         await goto_jobs(pilot)
         assert table(app).row_count == 0
-        assert "no jobs in scope" in str(jobs_view(app).preview.render())
+        assert "no jobs in scope" in str(jobs_view(app).preview.heading.render())
         await pilot.press("tab")
         await pilot.press("r", "x", "ctrl+k", "enter", "l", "p", "y")       # nothing to act on: no crash
         await pilot.pause()

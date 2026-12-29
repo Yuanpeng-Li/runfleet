@@ -340,15 +340,15 @@ async def test_job_detail_cost_accrues_every_second(make_app: Any) -> None:
         for _ in range(6):
             await pilot.pause(0.05)
         assert isinstance(app.screen, JobDetailScreen)
-        box = app.screen.query_one("#cost-box", Static)
+        box = app.screen.query_one("#cost-box")
         assert str(box.border_title) == "Cost · as of now (running, accrues every second)"
-        assert "33 billing-h so far (= CPU-h here)" in str(box.render())
-        assert "cost    33.0 CPU-h · 4.1 GPU-h · 33 billing-h" in str(app.screen.query_one("#res-box").render())
+        assert "33 billing-h so far (= CPU-h here)" in str(box.query_one(".pane-text", Static).render())
+        assert "cost    33.0 CPU-h · 4.1 GPU-h · 33 billing-h" in str(app.screen.query_one("#res-box .pane-text").render())
         svc.clock.advance(3600)
         app.screen.refresh_time()                       # the 1 Hz clock: no poll needed for the hours to grow
         await pilot.pause()
-        assert "41 billing-h so far" in str(box.render())
-        assert "41 billing-h" in str(app.screen.query_one("#res-box").render())
+        assert "41 billing-h so far" in str(box.query_one(".pane-text", Static).render())
+        assert "41 billing-h" in str(app.screen.query_one("#res-box .pane-text").render())
 
 
 async def test_compact_detail_has_one_cost_line_at_80x24(make_app: Any) -> None:
@@ -358,7 +358,7 @@ async def test_compact_detail_has_one_cost_line_at_80x24(make_app: Any) -> None:
         app.open_job(K2_JOB)
         for _ in range(6):
             await pilot.pause(0.05)
-        compact = str(app.screen.query_one("#summary-compact", Static).render())
+        compact = str(app.screen.query_one("#summary-compact .pane-text", Static).render())
         assert "cost 4.1 GPU-h · 33 billing-h (≈ 576 by limit)" in compact
         assert app.screen.query_one("#summary-log").size.height >= 6        # the log keeps its minimum height
 

@@ -54,7 +54,7 @@ ui.gpu_watch ui.screens.gpu_watch ui.screens.log_search ui.screens.found_logs ui
 ui.widgets ui.widgets.header ui.widgets.hintbar ui.widgets.tabs ui.widgets.fleet_view ui.widgets.host_card
 ui.widgets.jobs_view ui.widgets.job_table ui.widgets.job_preview ui.widgets.gpus_view ui.widgets.gpu_panel
 ui.widgets.proc_table ui.widgets.node_table ui.widgets.log_view ui.widgets.filter_bar ui.widgets.attach_panel
-ui.widgets.fleet_panel ui.widgets.row_links
+ui.widgets.fleet_panel ui.widgets.panes ui.widgets.row_links
 demo demo.world demo.render demo.transport
 agent agent.data agent.view agent.events agent.source agent.skill agent.commands agent.mcp
 """.split()

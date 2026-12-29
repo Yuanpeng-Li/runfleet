@@ -13,7 +13,7 @@ from datetime import datetime
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
@@ -23,13 +23,14 @@ from runfleet.models import Job, JobKey, StateGroup
 from runfleet.ui import keymap, render, theme
 from runfleet.ui.gpu_watch import WatchEvent
 from runfleet.ui.notify import since_label
-from runfleet.ui.screens import dialog_list_room
+from runfleet.ui.screens import DialogList, dialog_list_room
 from runfleet.util import humanize
 from runfleet.util.lineage import EMPTY, Lineage
 
 LIST_ROWS = 20                   # = the lists' max-height (less on a short terminal: dialog_list_room)
 _DIALOG_CSS = """
     #notify-box, #digest-box { width: 104; }
+    #digest-info { height: auto; max-height: 1fr; }
     #notify-list, #notify-list:focus, #digest-list, #digest-list:focus {
         border: none; background: transparent; padding: 0; height: auto; max-height: 20;
     }
@@ -86,7 +87,7 @@ class NotificationsScreen(ModalScreen[JobKey | str | None]):
         box.border_subtitle = "↵ open job · esc close"
         with box:
             if self.events:
-                yield OptionList(*[Option(event_text(e), id=f"{i}") for i, e in enumerate(self.events)],
+                yield DialogList(*[Option(event_text(e), id=f"{i}") for i, e in enumerate(self.events)],
                                  id="notify-list")
             else:
                 yield Static(Text("nothing yet: failures, timeouts, restarts and jobs low on time appear here "
@@ -169,12 +170,13 @@ class DigestScreen(ModalScreen[tuple[str, JobKey | None] | None]):
         box.border_subtitle = "↵ open job · f show in Jobs view · esc close"
         lin = self._sort_failures()
         with box:
-            yield Static(digest_header(self.since, self.jobs, self.hosts, self.now), id="digest-head")
+            with VerticalScroll(id="digest-info"):
+                yield Static(digest_header(self.since, self.jobs, self.hosts, self.now), id="digest-head")
             if self.failures:
                 done = sum(1 for j in self.failures if lin.superseded(j.key))
                 note = f", {done} resubmitted" if done else ""
                 yield Static(Text(f"\nfailures ({len(self.failures)}{note})", style="bold"))
-                yield OptionList(*[Option(failure_text(j, after=lin.chain_after(j.key)), id=str(j.key))
+                yield DialogList(*[Option(failure_text(j, after=lin.chain_after(j.key)), id=str(j.key))
                                    for j in self.failures], id="digest-list")
 
     def on_mount(self) -> None:
@@ -188,10 +190,11 @@ class DigestScreen(ModalScreen[tuple[str, JobKey | None] | None]):
 
     def _fit(self) -> None:
         """The header and the "failures (n)" lines sit above the list inside the same dialog."""
-        head = digest_header(self.since, self.jobs, self.hosts, self.now)
-        reserved = len(head.plain.splitlines()) + 2
         for menu in self.query(OptionList):
-            menu.styles.max_height = dialog_list_room(self.app.size.height, LIST_ROWS, reserved)
+            head = digest_header(self.since, self.jobs, self.hosts, self.now)
+            rows = min(len(head.plain.splitlines()), dialog_list_room(self.app.size.height, 12, reserved=6))
+            self.query_one("#digest-info").styles.max_height = rows
+            menu.styles.max_height = dialog_list_room(self.app.size.height, LIST_ROWS, rows + 2)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(("open", _parse_key(event.option.id)))

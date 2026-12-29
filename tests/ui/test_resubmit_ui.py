@@ -230,7 +230,7 @@ async def test_detail_says_resubmitted_and_n_opens_the_next_attempt(make_app: Ma
         assert "EXIT 1" in cause and "resubmitted as 2331001 · running for 1h" in cause
         tooltip = old_screen.query_one("#cause", Static).tooltip
         assert isinstance(tooltip, str) and "resubmissions: 2330539 F → 2331001 R" in tooltip
-        assert "resubmit  2331001 running" in _plain(app, "#job-box")
+        assert "resubmit  2331001 running" in _plain(app, "#job-box .pane-text")
         assert "⤳ lmft" in _plain(app, "#title")
         _resubmit(svc, JobState.COMPLETED)                     # the successor ends: the line follows it
         await _settle(pilot)
@@ -239,7 +239,7 @@ async def test_detail_says_resubmitted_and_n_opens_the_next_attempt(make_app: Ma
         await _settle(pilot)
         new_screen = app.screen
         assert isinstance(new_screen, JobDetailScreen) and new_screen.key == NEXT and new_screen.via == FAILED
-        assert "resumes   2330539 failed" in _plain(app, "#job-box")
+        assert "resumes   2330539 failed" in _plain(app, "#job-box .pane-text")
         header = new_screen.query_one(FleetHeader)
         assert ("2330539", ("job", "k2", "2330539")) in header.crumbs
         await pilot.press("N")                                 # back to the attempt it resumes (a new screen on top)
@@ -310,13 +310,13 @@ async def test_preview_line_mode_and_full_mode_show_the_link(make_app: MakeApp) 
         table = view.query_one(JobTable)
         table.move_cursor(row=table.order.index(str(FAILED)))
         await _settle(pilot)
-        assert "resubmitted as 2331001 · done" in str(view.preview.render())
+        assert "resubmitted as 2331001 · done" in str(view.preview.body.render())
         table.move_cursor(row=table.order.index(str(NEXT)))
         await _settle(pilot)
-        assert "resumes 2330539 failed" in str(view.preview.render())
+        assert "resumes 2330539 failed" in str(view.preview.body.render())
         view.preview.mode = "line"
         view._update_preview()
-        assert "resumes 2330539" in str(view.preview.render())
+        assert "resumes 2330539" in str(view.preview.heading.render())
 
 
 def test_unrelated_render_is_unchanged_without_links() -> None:

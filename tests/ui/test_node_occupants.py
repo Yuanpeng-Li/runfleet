@@ -77,4 +77,4 @@ def test_occupant_panel_states_and_narrow_widths() -> None:
     assert "ACCOUNT" not in narrow[0].plain and "JOB" in narrow[0].plain and "LEFT" in narrow[0].plain
     many = dataclasses.replace(nodes["n-31-01"], jobs=tuple(_job(str(i), f"u{i}", 1, i) for i in range(11)))
     lines, _ = occupant_lines(many, 120, T0)
-    assert len(lines) == 1 + 8 + 1 and lines[-1].plain == "+3 more"
+    assert len(lines) == 1 + 11 and lines[-1].plain.split()[1] == "u10"

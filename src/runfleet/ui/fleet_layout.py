@@ -59,7 +59,7 @@ HOST2_MIN_LIST = 8               # list rows needed before the workstation "host
 FRESH_FAIL_S = 4 * 3600          # a failure this recent ranks first
 SUPERSEDED = 6                   # rank of a failure that was resubmitted (after everything else)
 LABEL_W = 10                     # = host_card.LABEL_W (the label gutter)
-MAX_GPU_LINES = 8                # = host_card.MAX_GPU_LINES
+MAX_GPU_LINES = 8                # layout budget only, extra GPU rows scroll
 OWNER_WIDE = 22                  # owner column of a workstation GPU line (wide cards)
 OWNER_NARROW = 6                 # owner tag (narrow cards)
 PANEL_TITLE = "fleet · free GPUs · what changed"
@@ -337,6 +337,7 @@ def plan(width: int, height: int, shapes: Sequence[Shape], enabled: bool = True,
 # ---------------------------------------------------------------- sizes: dragged borders, Auto
 MIN_ROW = 3                      # content rows a row keeps (a drag, Auto)
 MIN_COL = ROOMY_MIN_INNER + 4    # cells a dragged column keeps: the card stays roomy
+COMPACT_MIN_COL = 40             # enough room for the host and its status on a compact card
 AUTO_COLS = (2, 3)               # column counts Auto picks from
 AUTO_SWITCH = 3                  # lines another column count must save before Auto switches to it
 SIZING_MODES = ("default", "auto")
@@ -459,23 +460,23 @@ def _with_outer(p: Plan, outer: Sequence[int], sizing: Literal["default", "custo
     return replace(p, heights=heights, panel=panel, sizing=sizing)
 
 
-def drag_rows(outer: Sequence[int], boundary: int, delta: int) -> list[int]:
-    """Row heights after the border under row ``boundary`` moved ``delta`` lines (the row below gives or takes)."""
-    out = list(outer)
+def _drag_pair(sizes: Sequence[int], boundary: int, delta: int, minimum: int) -> list[int]:
+    """Transfer cells between adjacent rows or columns without hiding either one."""
+    out = list(sizes)
     a, b = out[boundary], out[boundary + 1]
-    lo = MIN_ROW + 2
-    new = max(lo, min(a + b - lo, a + delta))
-    out[boundary], out[boundary + 1] = new, a + b - new
+    change = max(min(0, minimum - a), min(max(0, b - minimum), delta))
+    out[boundary], out[boundary + 1] = a + change, b - change
     return out
 
 
-def drag_cols(widths: Sequence[int], boundary: int, delta: int) -> list[int]:
-    """Column widths after the border right of column ``boundary`` moved ``delta`` cells."""
-    out = list(widths)
-    a, b = out[boundary], out[boundary + 1]
-    new = max(MIN_COL, min(a + b - MIN_COL, a + delta))
-    out[boundary], out[boundary + 1] = new, a + b - new
-    return out
+def drag_rows(outer: Sequence[int], boundary: int, delta: int, *, compact: bool = False) -> list[int]:
+    """Row heights after dragging the bottom border. A compact card can scroll through a single data line."""
+    return _drag_pair(outer, boundary, delta, 3 if compact else MIN_ROW + 2)
+
+
+def drag_cols(widths: Sequence[int], boundary: int, delta: int, *, compact: bool = False) -> list[int]:
+    """Column widths after dragging a vertical border."""
+    return _drag_pair(widths, boundary, delta, COMPACT_MIN_COL if compact else MIN_COL)
 
 
 def list_need(ranked: Sequence[Ranked]) -> int:
@@ -488,12 +489,12 @@ def list_need(ranked: Sequence[Ranked]) -> int:
     return need
 
 
-def full_rows(ranked: Sequence[Ranked], visible: int, cap: int = 400) -> int:
+def full_rows(ranked: Sequence[Ranked], visible: int) -> int:
     """List rows to render for a card whose list scrolls: the rows on screen, or more when the jobs need them (+ 1:
-    the list region may open with an error or ``host2`` line). Past ``cap`` jobs the last row says ``+N more``."""
+    the list region may open with an error or ``host2`` line)."""
     if len(ranked) + 1 <= visible:
         return max(visible, 0)
-    return max(visible, min(cap, list_need(ranked)) + 1)
+    return max(visible, list_need(ranked) + 1)
 
 
 def _fill(avail: int, lo: Sequence[int], hi: Sequence[int], sink: int | None) -> list[int] | None:
@@ -606,6 +607,7 @@ class RankedList(list[Ranked]):
         super().__init__(items)
         self.picks: dict[int, tuple[list[Ranked], list[Ranked]]] = {}
         self.need: int | None = None             # list_need, once per ranking
+        self.rendered: tuple[tuple[object, ...], list[Text], list[JobKey | None]] | None = None
 
 
 def _age_s(job: Job, now: datetime) -> float | None:
@@ -977,21 +979,32 @@ def list_region(ranked: Sequence[Ranked], rows: int, now: datetime, *, inner: in
     line opens on a click (a folded array row: its first job; the overflow line: None). ``starts``: the cached
     :func:`humanize.distinct_starts` of the whole ranked list (computed here when None)."""
     shown, hidden = select(ranked, rows)
+    # Large lists must remain scrollable without reformatting every off-screen job on
+    # every clock tick. The view renews the ranking when jobs, minute or theme change.
+    cache = ranked if isinstance(ranked, RankedList) and len(shown) > 400 and starts is not None else None
+    if cache is not None:
+        flags = tuple(bool(watched and watched(item.job)) for item in shown)
+        signature = (rows, inner, wide, util_t, flags)
+        if cache.rendered is not None and cache.rendered[0] == signature:
+            return cache.rendered[1], cache.rendered[2]
     if starts is None:
         starts = ranked_starts(ranked)
     out: list[Text] = []
     keys: list[JobKey | None] = []
     last: str | None = None
-    for item in shown:
+    for index, item in enumerate(shown):
         label = item.group if item.group != last else ""
         last = item.group
         out.append(row_text(item, now, inner=inner, wide=wide, label=label, starts=starts,
-                            watched=bool(watched and watched(item.job)), util_t=util_t))
+                            watched=flags[index] if cache is not None else bool(watched and watched(item.job)),
+                            util_t=util_t))
         keys.append(item.job.key)
     if hidden:
         line = overflow_line(hidden, now, inner - (LABEL_W if wide else 0))
         out.append(Text(" " * LABEL_W) + line if wide else line)
         keys.append(None)
+    if cache is not None:
+        cache.rendered = signature, out, keys
     return out, keys
 
 

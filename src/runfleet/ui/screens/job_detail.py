@@ -32,9 +32,9 @@ from typing import Any
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Static, TabbedContent, TabPane
+from textual.widgets import DataTable, Static, TabbedContent, TabPane, Tabs
 
 from runfleet.core.service import LogUpdate
 from runfleet.errors import AttachBlocked, AttachConsentRequired, AttachError
@@ -50,8 +50,9 @@ from runfleet.ui.screens.found_logs import (file_label, find_problem, fresher_re
 from runfleet.ui.widgets.attach_panel import AttachPanel, live_procs, procs_note
 from runfleet.ui.widgets.header import FleetHeader
 from runfleet.ui.widgets.hintbar import HintBar
-from runfleet.ui.widgets.job_table import name_badges, runway_level
+from runfleet.ui.widgets.job_table import RowTable, name_badges, runway_level
 from runfleet.ui.widgets.log_view import LogFollower, LogView
+from runfleet.ui.widgets.panes import PaneScroll, Split, TextPane
 from runfleet.ui.widgets.proc_table import ProcTable
 from runfleet.util import cost as costs
 from runfleet.util import humanize
@@ -200,7 +201,7 @@ def pick_usage(job: Job, detail: JobDetail | None) -> JobGpuUsage | None:
 
 def compact_lines(job: Job, detail: JobDetail | None, caps_gpu_tres: bool | None, now: datetime,
                   width: int) -> list[Text]:
-    """Summary below 110×30: three lines (who/when, where, how it is doing) so the log fits under them; the full
+    """Summary below 110×30: who/when, where and how it is doing, with extra hints available on scroll. The full
     Job / Resources / GPU boxes stay on the GPU, Steps and Raw tabs."""
     who = Text(job.user, style="bold")
     if job.kind is JobKind.SLURM:
@@ -240,10 +241,18 @@ def compact_lines(job: Job, detail: JobDetail | None, caps_gpu_tres: bool | None
         how.append(f"GPU n/a — {why}", style=theme.dim())
     if job.cpu_pct is not None:
         how.append((" · " if how else "") + f"cpu {humanize.cpu_load(job.cpu_pct)}", style=theme.muted())
-    for hint in job.hints[:2]:
-        how.append(" · " if how else "")
-        how.append(hint, style=render.hint_style(hint))
-    lines = [who, where] + ([how] if how else [])
+    lines = [who, where]
+    for hint in job.hints:
+        if how and how.cell_len + 3 + len(hint) > width:
+            lines.append(how)
+            how = Text()
+        if len(hint) > width:
+            lines.extend(_wrapped(hint, width, first="", style=render.hint_style(hint)))
+        else:
+            how.append(" · " if how else "")
+            how.append(hint, style=render.hint_style(hint))
+    if how:
+        lines.append(how)
     return [render.fit(x, width) for x in lines]
 
 
@@ -666,9 +675,14 @@ def priority_box_lines(job: Job, width: int) -> list[Text]:
         head = Text(render.prio_num(p.priority), style="bold")
         if p.partition:
             head.append(f" in {p.partition}", style=theme.muted())
-        for part, value in p.others[:3]:
-            head.append(f" · {part} {render.prio_num(value)}", style=theme.dim())
-        lines.append(render.label_value("priority", head, width=LW))
+        label = "priority"
+        for part, value in p.others:
+            item = f"{part} {render.prio_num(value)}"
+            if LW + head.cell_len + 3 + len(item) > width:
+                lines.append(render.label_value(label, head, width=LW))
+                label, head = "", Text()
+            head.append((" · " if head else "") + item, style=theme.dim())
+        lines.append(render.label_value(label, head, width=LW))
         nums = max((len(render.prio_num(f.value)) for f in p.factors), default=1)
         tail = max((len(render.prio_num(f.weight)) for f in p.factors if f.weight), default=0)
         marker = "  ◀ dominates" if width - LW - nums - tail - 18 >= 14 else " ◀"
@@ -967,19 +981,20 @@ class JobDetailScreen(FleetScreen):
                 # the log pane (1fr) needs a fixed-height parent; without it the boxes may scroll instead. Both
                 # layouts are composed; a resize across 110×30 switches them (the follower keeps its views):
                 # small terminal = 3 summary lines, then the log (critic, 80x24); large = the boxes, then the log
-                with Vertical():
-                    yield Static("", id="summary-compact", classes="box")
-                    with Horizontal(id="summary-top"):
-                        yield Static("", id="job-box", classes="box")
-                        with Vertical(id="right-col"):
-                            yield Static("", id="res-box", classes="box")
-                            yield Static("", id="gpu-box", classes="box")
+                with Split(id="summary-stack", minimum={"summary-top": 6, "summary-compact": 3,
+                                                        "summary-log": 5}):
+                    yield TextPane(id="summary-compact")
+                    with Split(id="summary-top", horizontal=True, minimum={"job-box": 36, "right-col": 36}):
+                        yield TextPane(id="job-box")
+                        with Split(id="right-col", minimum={"res-box": 3, "gpu-box": 3}):
+                            yield TextPane(id="res-box")
+                            yield TextPane(id="gpu-box")
                     yield LogView(id="summary-log", classes="box")
             with TabPane("GPU", id="gpu"):
-                with VerticalScroll():
-                    yield Static("", id="cost-box", classes="box")        # Slurm jobs (Account, §7.17)
-                    yield AttachPanel("", id="attach-box", classes="box")
-                    yield Static("", id="gpu-tab", classes="box")
+                with Split(id="gpu-stack", fill=False, minimum={"cost-box": 3, "attach-box": 3, "gpu-tab": 3}):
+                    yield TextPane(id="cost-box")
+                    yield AttachPanel(id="attach-box")
+                    yield TextPane(id="gpu-tab")
             with TabPane("Logs", id="logs"):
                 with Vertical():
                     hint = Static("", id="logs-hint", classes="note")     # "stdout quiet for 13h; f finds …"
@@ -987,13 +1002,14 @@ class JobDetailScreen(FleetScreen):
                     yield hint
                     yield LogView(id="logs-log", classes="box")
             with TabPane("Steps", id="steps"):
-                with Vertical():
-                    yield DataTable(id="steps-table", cursor_type="row", show_row_labels=False, cell_padding=0,
+                with Split(id="steps-stack", fill=False, minimum={"steps-table": 3, "why": 3}):
+                    yield RowTable(id="steps-table", cursor_type="row", show_row_labels=False, cell_padding=0,
                                     cursor_foreground_priority="renderable")
-                    yield Static("", id="why", classes="box")
+                    yield TextPane(id="why")
             with TabPane("Procs", id="procs"):
-                with Vertical():
-                    yield Static("", id="procs-note", classes="note")
+                with Split(id="procs-stack", minimum={"procs-info": 1, "procs-table": 4}):
+                    with PaneScroll(id="procs-info"):
+                        yield Static("", id="procs-note", classes="note")
                     yield ProcTable(id="procs-table")
             with TabPane("Raw", id="raw"):
                 with VerticalScroll():
@@ -1006,7 +1022,19 @@ class JobDetailScreen(FleetScreen):
 
     def _apply_summary_layout(self) -> None:
         self.set_class(not self.summary_log, "-compact")
-        self.query_one("#summary-compact", Static).display = not self.summary_log
+        self.query_one("#summary-compact", TextPane).display = not self.summary_log
+        self.query_one("#summary-top").display = self.summary_log
+        self.query_one("#summary-stack", Split).configure()
+
+    def action_reset_layout(self) -> None:
+        for group in self.query(Split):
+            group.reset()
+        self.call_after_refresh(self._render_all)
+
+    def on_split_changed(self, event: Split.Changed) -> None:
+        # Refit the two summary columns at their actual widths, also after resetting.
+        if self.is_mounted and self.summary_log and event.group.id == "summary-top":
+            self.call_after_refresh(self._render_all)
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -1289,14 +1317,16 @@ class JobDetailScreen(FleetScreen):
         total = self.size.width or self.app.size.width
         if self.has_class("-narrow"):
             return total, total - 4, total - 4
-        return total, max(30, total // 2 - 4), max(30, total - total // 2 - 4)
+        left = self.query_one("#job-box").size.width
+        right = self.query_one("#res-box").size.width
+        return total, max(30, left or total // 2 - 4), max(30, right or total - total // 2 - 4)
 
     def _render_compact(self, job: Job, eff: Efficiency | None, cost: JobCost | None, now: datetime) -> None:
         if self.summary_log:
             return
         detail, caps = self.detail, self._caps()
         width = self._box_widths()[0] - 4
-        compact = self.query_one("#summary-compact", Static)
+        compact = self.query_one("#summary-compact", TextPane)
         compact.border_title = "Task" if job.kind is JobKind.TASK else "Job"
         clines = compact_lines(job, detail, caps.gpu_tres if caps else None, now, width)
         if job.state.is_terminal and detail is not None and (summary := efficiency_summary(eff)) is not None:
@@ -1311,13 +1341,13 @@ class JobDetailScreen(FleetScreen):
     def _render_resources(self, job: Job, cost: JobCost | None) -> None:
         width = self._box_widths()[2]
         mode = self._usage_mode()
-        res = self.query_one("#res-box", Static)
+        res = self.query_one("#res-box", TextPane)
         res.border_title = "Resources"
         res.update(Text("\n").join(resources_lines(job, self.detail, width,
                                                    cost_line(job, cost, self._caps(), width, mode=mode))))
 
     def _render_cost_box(self, job: Job, cost: JobCost | None, now: datetime) -> None:
-        box = self.query_one("#cost-box", Static)
+        box = self.query_one("#cost-box", TextPane)
         box.display = cost is not None
         if cost is None:
             return
@@ -1352,12 +1382,12 @@ class JobDetailScreen(FleetScreen):
         eff = efficiency(job, detail.steps if detail is not None else ())
         cost = costs.job_cost(job, now, caps)
         self._render_compact(job, eff, cost, now)
-        job_box = self.query_one("#job-box", Static)
+        job_box = self.query_one("#job-box", TextPane)
         job_box.border_title = "Task" if job.kind is JobKind.TASK else "Job"
         job_box.update(Text("\n").join(job_box_lines(job, detail, now, left_w, self.rf.lineage())))
         self._render_resources(job, cost)
         self._render_cost_box(job, cost, now)
-        gpu_box = self.query_one("#gpu-box", Static)
+        gpu_box = self.query_one("#gpu-box", TextPane)
         if job.kind is JobKind.SLURM and job.state.is_terminal and detail is not None:
             gpu_box.border_title = "Efficiency"              # an ended job's GPU box only said "n/a — job ended"
             lines = efficiency_box_lines(eff, right_w)
@@ -1374,6 +1404,7 @@ class JobDetailScreen(FleetScreen):
         gpu_box.update(Text("\n").join(lines))
         self._render_cause()
         self._render_gpu_tab(job, detail, caps.gpu_tres if caps else None, total - 6)
+        self.query_one("#gpu-stack", Split).configure()
         self._render_steps(job, detail)
         self._render_procs(job, detail)
         self._render_raw(job, detail)
@@ -1402,7 +1433,7 @@ class JobDetailScreen(FleetScreen):
     def _render_gpu_tab(self, job: Job, detail: JobDetail | None, gpu_tres: bool | None, width: int) -> None:
         ui = self.rf.service.config.ui
         self._render_attach_box(job, detail, width)
-        box = self.query_one("#gpu-tab", Static)
+        box = self.query_one("#gpu-tab", TextPane)
         box.border_title = gpu_box_title(job, detail, self.rf.now())
         lines = gpu_lines(job, detail, gpu_tres, width, ui.gpu_util_thresholds, ui.gpu_mem_thresholds)
         per_node = detail.per_node if detail is not None and detail.per_node else job.alloc.per_node
@@ -1421,21 +1452,23 @@ class JobDetailScreen(FleetScreen):
         box.update(Text("\n").join(lines))
 
     def _render_steps(self, job: Job, detail: JobDetail | None) -> None:
-        table = self.query_one("#steps-table", DataTable)
-        why = self.query_one("#why", Static)
+        table = self.query_one("#steps-table", RowTable)
+        group = self.query_one("#steps-stack", Split)
+        why = self.query_one("#why", TextPane)
         why.border_title = "Why it ended" if job.state.is_terminal else "Notes"
+        table.display = bool(detail and detail.steps)
+        group.configure()
         if detail is None:
             table.clear()
             self._steps_shown, self._step_keys = (), []
-            table.display = False
             why.update(Text("loading steps …" if self.detail_error is None else self.detail_error,
                             style=theme.dim()))
             return
-        table.display = bool(detail.steps)
         rows = tuple(step_row(step) for step in detail.steps)
         if rows != self._steps_shown:      # every poll re-renders: rebuild only on change, keep the cursor on its step
             keep = self._step_keys[table.cursor_row] if 0 <= table.cursor_row < len(self._step_keys) else None
             old_row = table.cursor_row
+            position = table.capture_scroll()
             table.clear()
             keys = [step.step_id for step in detail.steps]
             for step, row in zip(detail.steps, rows, strict=True):
@@ -1443,8 +1476,10 @@ class JobDetailScreen(FleetScreen):
             if keys:
                 table.move_cursor(row=keys.index(keep) if keep in keys else min(old_row, len(keys) - 1),
                                   animate=False)
+                if keep in keys:
+                    table.restore_scroll(position)
             self._steps_shown, self._step_keys = rows, keys
-        table.styles.height = len(detail.steps) + 2
+        group.set_auto_height(table, min(14, len(detail.steps) + 2))
         bullets = why_bullets(job, detail, self.log_cause)
         if not detail.steps and job.kind is JobKind.TASK:
             bullets.insert(0, Text("workstation tasks have no scheduler steps; see Procs", style=theme.dim()))
@@ -1462,6 +1497,7 @@ class JobDetailScreen(FleetScreen):
             note.update(Text("\n").join(procs_note(state, job, self.rf.now(), width)))
             live_rows = live_procs(state.live if state is not None else None)
             table.display = any(rows.procs for rows in live_rows)
+            self.query_one("#procs-stack", Split).configure()
             if table.display:
                 table.show_live(live_rows, sort="gpu_mem", reverse=False)
             return
@@ -1553,15 +1589,23 @@ class JobDetailScreen(FleetScreen):
     def _tab_ids(self) -> list[str]:
         return list(TABS)
 
+    def _select_tab(self, name: str) -> None:
+        tabs = self.query_one(TabbedContent)
+        if tabs.active != name:
+            # Hiding a focused pane can move focus to one of its siblings and
+            # activate the old tab again. Leave the page before hiding it.
+            self.set_focus(tabs.query_one(Tabs), scroll_visible=False)
+            tabs.active = name
+
     def action_next_tab(self) -> None:
         tabs = self.query_one(TabbedContent)
         ids = self._tab_ids()
-        tabs.active = ids[(ids.index(tabs.active) + 1) % len(ids)] if tabs.active in ids else ids[0]
+        self._select_tab(ids[(ids.index(tabs.active) + 1) % len(ids)] if tabs.active in ids else ids[0])
 
     def action_prev_tab(self) -> None:
         tabs = self.query_one(TabbedContent)
         ids = self._tab_ids()
-        tabs.active = ids[(ids.index(tabs.active) - 1) % len(ids)] if tabs.active in ids else ids[0]
+        self._select_tab(ids[(ids.index(tabs.active) - 1) % len(ids)] if tabs.active in ids else ids[0])
 
     def action_stream(self, stream: str) -> None:
         if stream == self.stream:
@@ -1584,9 +1628,7 @@ class JobDetailScreen(FleetScreen):
         self._find_logs()
 
     def _show_logs_tab(self) -> None:
-        tabs = self.query_one(TabbedContent)
-        if tabs.active != "logs":
-            tabs.active = "logs"
+        self._select_tab("logs")
 
     def _find_logs(self) -> None:
         job = self.job

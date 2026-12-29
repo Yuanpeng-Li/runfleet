@@ -31,6 +31,8 @@ def toasts(app: RunFleetApp) -> list[str]:
 
 
 def text(app: RunFleetApp, selector: str) -> str:
+    if selector in ("#attach-box", "#gpu-tab"):
+        selector += " .pane-text"
     r = app.screen.query_one(selector).render()
     return getattr(r, "plain", str(r))
 
